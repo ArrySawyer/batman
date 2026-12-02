@@ -89,17 +89,20 @@ else
 fi
 
 # In the background so safe-run can catch a signal and stay alive, holding the lock, until the command has ended. Bash starts a
-# background command with INT ignored, so INT is passed on as TERM. The caller's stdin is kept explicitly.
-child="" sig=""
-forward() { sig="$1"; [ -n "$child" ] && kill -s "$1" "$child" 2> /dev/null; }
+# background command with INT ignored, so INT is passed on as TERM. <&0 because a background command would lose stdin.
+child="" sig="" nsig=0
+forward() { sig="$1"; nsig=$((nsig + 1)); [ -n "$child" ] && kill -s "$1" "$child" 2> /dev/null; }
 trap 'forward TERM' TERM INT
 trap 'forward HUP' HUP
 "${runner[@]}" "$@" 9>&- <&0 &
 child=$!
 [ -n "$sig" ] && kill -s "$sig" "$child" 2> /dev/null
+# A trapped signal makes wait return 128+n at once; wait again until it returns with no signal caught meanwhile (bash keeps
+# a reaped child's status, so a repeated wait gives the command's own status, even one above 128).
 while :; do
+  seen=$nsig
   wait "$child"; status=$?
-  kill -0 "$child" 2> /dev/null || break
+  [ "$nsig" -ne "$seen" ] && [ "$status" -gt 128 ] || break
 done
 trap - TERM INT HUP
 if [ -n "$sig" ]; then

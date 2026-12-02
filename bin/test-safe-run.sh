@@ -30,6 +30,7 @@ echo "scope=${STUB_IN_SCOPE:-no}" >> "$STUB_LOG"
 if [ -n "${STUB_TRAP:-}" ]; then
   for s in TERM HUP INT; do trap "echo 'got $s' >> \"\$STUB_LOG\"; sleep 1; echo 'end ${STUB_LABEL:-run}' >> \"\$STUB_LOG\"; exit 42" "$s"; done
 fi
+[ -n "${STUB_TERM_EXIT:-}" ] && trap "exit $STUB_TERM_EXIT" TERM
 [ -n "${STUB_SLEEP:-}" ] && { sleep "$STUB_SLEEP" & wait $!; }
 [ -n "${STUB_KILL:-}" ] && kill -9 $$
 echo "end ${STUB_LABEL:-run}" >> "$STUB_LOG"
@@ -158,6 +159,18 @@ if command -v python3 > /dev/null; then signalled INT TERM; check "INT to safe-r
 reset; (cd "$WORK/proj" && STUB_SLEEP=20 exec "$SAFE_RUN" -- "$WORK/bin/cmd-stub") > /dev/null 2>&1 &
 pid=$!; wait_started run; kill -s TERM "$pid"; wait "$pid"; r=$?
 [ "$r" = 143 ]; check "a command that dies of the forwarded TERM gives exit 143 (128 plus the signal)" $? "rc=$r"
+# term_exit <code>: the command exits with <code> the moment it gets the forwarded TERM, so safe-run's wait may be cut short
+# at the same time as the command ends; the command's own status must still come back (a status above 128 included).
+term_exit() {
+  local pid r
+  reset; (cd "$WORK/proj" && STUB_TERM_EXIT="$1" STUB_SLEEP=20 exec "$SAFE_RUN" -- "$WORK/bin/cmd-stub") > /dev/null 2> "$WORK/err" &
+  pid=$!; wait_started run; kill -s TERM "$pid"; wait "$pid"; r=$?
+  TERM_INFO="rc=$r $(cat "$WORK/err")"; [ "$r" = "$1" ]
+}
+for code in 3 130 143; do
+  bad=""; for _ in 1 2 3 4 5 6; do term_exit "$code" || bad="$TERM_INFO"; done
+  [ -z "$bad" ]; check "a command that exits $code on the forwarded TERM gives exit $code every time" $? "$bad"
+done
 
 # 5. the default lock is not tied to jest, and is the one every wrapper uses
 reset; STUB_FD9="$WORK/fd9" SAFE_RUN_LOCK_FILE= SAFE_RUN_WAIT_SECONDS=1 run

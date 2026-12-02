@@ -1,10 +1,8 @@
 # Shared by safe-jest and safe-vitest; sourced, not run.
 
-WRAPPER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+WRAPPER_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 
-# run_tool <tool> <workers> <retry hint> <args...>: runs `<tool> <args...>` through safe-run, worded for the tool. The command is
-# $SAFE_<TOOL>_CMD, else the package manager's own command for the tool, found by the lock file in the current directory or a
-# parent (yarn.lock, pnpm-lock.yaml), else npx --no-install.
+# run_tool <tool> <workers> <retry hint> <args...>: runs `<tool> <args...>` through safe-run, worded for the tool.
 run_tool() {
   local tool="$1" workers="$2" hint="$3" var="SAFE_${1^^}_CMD" dir="$PWD" runner; shift 3
   if [ -n "${!var:-}" ]; then

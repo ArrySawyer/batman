@@ -11,7 +11,7 @@
 #   SAFE_JEST_SYSTEMD_RUN (systemd-run)
 #   SAFE_JEST_LOCK_FILE (the shared safe-run lock, /tmp/safe-run.lock; set it to use a lock of its own)
 #   SAFE_JEST_CMD (yarn jest | pnpm exec jest | npx --no-install jest, by lock file)
-# The SAFE_JEST_* names win over the matching SAFE_RUN_* names; SAFE_RUN_WORKERS is not read, it is set from SAFE_JEST_WORKERS.
+# The SAFE_JEST_* names win over the matching SAFE_RUN_* names.
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$HERE/safe-wrapper.sh"
