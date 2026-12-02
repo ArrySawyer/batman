@@ -31,6 +31,10 @@ When the shape of that interface is itself in question (how deep the module is, 
 - **Tautological**: the assertion recomputes the expected value the way the code does (`expect(add(a, b)).toBe(a + b)`, a snapshot derived by hand the same way, a constant asserted equal to itself), so it passes by construction and can never disagree with the code. Expected values must come from an independent source of truth: a known-good literal, a worked example, the spec.
 - **Horizontal slicing**: writing all tests first, then all implementation. Bulk tests verify _imagined_ behavior: you test the _shape_ of things rather than user-facing behavior, the tests go insensitive to real changes, and you commit to test structure before understanding the implementation. Work in **vertical slices** instead: one test → one implementation → repeat, each test a **tracer bullet** that responds to what the last cycle taught you.
 
+## Running the tests
+
+When the project's test runner is jest, run it through `$BATMAN_HOME/bin/safe-jest` (default `~/code/batman/bin/safe-jest`), from the directory of the package under test, with the arguments you would give jest (files, `--testNamePattern`, your own `--maxWorkers`). It takes a machine-wide lock so test runs take turns, caps the workers and the memory of each run, adds `--ci` and drops `--watch`. Never leave a run in watch mode. Exit 75 means it waited too long for its turn; exit 137 means the run was killed for memory (retry with `--maxWorkers=1`). Neither is a failing test.
+
 ## Rules of the loop
 
 - **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.

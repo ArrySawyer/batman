@@ -7,6 +7,7 @@ The generic, tool-agnostic part of our agent workflow: skills and the dev loop e
 - `skills/`: one folder per skill, each with a `SKILL.md` (open [Agent Skills](https://agentskills.io/specification) format).
 - `dev-loop/`: the engine behind the `dev-loop` skill (`bin/dev-loop.js`, `bin/pr-watch.js`), its reference `README.md` and its tests. Node 20+, no dependencies.
 - `bin/link-skills.sh`: links every skill into `~/.agents/skills` and `~/.claude/skills`.
+- `bin/safe-jest`: runs jest one run at a time on the machine, inside a memory limit, so agents testing in parallel cannot exhaust RAM. See below.
 
 ## Skills
 
@@ -44,7 +45,21 @@ The skills read optional files in the project's `docs/agents/`, and do the plain
 
 A project's own skills live in its own repo. To get them on every session, pass their folder before this repo's to `bin/link-skills.sh` (the first folder wins a name clash): `bin/link-skills.sh <project>/.agents/skills <this repo>/skills`.
 
+## Running jest safely
+
+Agents run jest through `bin/safe-jest [jest args...]`, from the directory of the package under test. It takes one machine-wide `flock` lock for the whole run (runs queue, up to a wait limit, then exit 75), adds `--ci` and a worker cap (a caller's own worker argument wins), drops `--watch` and `--watchAll`, and starts jest in a user-level `systemd-run` scope with a memory maximum and no swap (without it, it says so on one line and runs anyway). The exit status is jest's; 137 gets a note that the run was most likely killed for memory and should be retried with `--maxWorkers=1`. The `tdd` skill and the dev loop's builder and fixer briefs tell agents to use it for jest projects.
+
+| Environment variable | Default |
+| --- | --- |
+| `SAFE_JEST_WORKERS` | `2` |
+| `SAFE_JEST_MEMORY_MAX` | `3G` |
+| `SAFE_JEST_WAIT_SECONDS` | `900` |
+| `SAFE_JEST_LOCK_FILE` | `/tmp/safe-jest.lock` |
+| `SAFE_JEST_CMD` | `yarn jest` with a `yarn.lock` in the directory or a parent, `pnpm exec jest` with `pnpm-lock.yaml`, else `npx --no-install jest` |
+| `SAFE_JEST_SYSTEMD_RUN` | `systemd-run` |
+
 ## Tests
 
 - `cd dev-loop && npm test`: the engine, and the checks that the skills stay generic (no company, person, tracker or tool names).
 - `bin/test-link-skills.sh`: the linker, against a throwaway `$HOME`.
+- `bin/test-safe-jest.sh`: `bin/safe-jest` end to end, with stubs for jest and `systemd-run`.
