@@ -47,12 +47,12 @@ A project's own skills live in its own repo. To get them on every session, pass 
 
 ## Running heavy commands safely
 
-`bin/safe-run [--] <command...>` puts any heavy command (a build, `tsc`, a linter, a test run) behind one machine-wide `flock` lock and a memory limit. Runs queue on the lock up to a wait limit (the wait is logged), then exit 75. The command runs unchanged, with no arguments added, in a user-level `systemd-run` scope with a memory maximum and no swap (without `systemd-run` it says so on one line and runs anyway). The exit status is the command's; 137, 143 and 134 each get a note that the run was probably killed for memory (134 is Node running out of heap), and keep their status. Unless the caller has set them, it also exports a Node heap limit of about three quarters of the memory limit (so Node fails with its own error before the system kills it), `MALLOC_ARENA_MAX=2`, and vitest's worker limits (`VITEST_MAX_THREADS`, `VITEST_MAX_FORKS`, `VITEST_MIN_THREADS`, `VITEST_MIN_FORKS` for vitest 0.32 to 3, `VITEST_MAX_WORKERS` for vitest 4). Children that outlive the command inherit the lock and keep it until they exit (`flock -o`/`--close` is not used on purpose). The lock file must be on a local filesystem.
+`bin/safe-run [--] <command...>` puts any heavy command (a build, `tsc`, a linter, a test run) behind one machine-wide `flock` lock and a memory limit. Runs queue on the lock up to a wait limit (the wait is logged), then exit 75. The command runs unchanged, with no arguments added, in a user-level `systemd-run` scope with a memory maximum and no swap (without `systemd-run` it says so on one line and runs anyway). The exit status is the command's; 137, 143 and 134 each get a note that the run was probably killed for memory (134 is Node running out of heap), and keep their status. Unless the caller has set them, it also exports a Node heap limit of about three quarters of the memory limit (a per-process limit, so a single Node process fails with its own error before the system kills it; with several processes the memory limit can still be hit first), `MALLOC_ARENA_MAX=2`, and vitest's worker limits (`VITEST_MAX_THREADS`, `VITEST_MAX_FORKS`, `VITEST_MIN_THREADS`, `VITEST_MIN_FORKS` for vitest 0.32 to 3, `VITEST_MAX_WORKERS` for vitest 4). The command does not inherit the lock, so a process it leaves running does not keep other runs waiting. The lock file must be on a local filesystem.
 
 Two thin wrappers add each test tool's own safe settings, then call `safe-run`, so one lock covers every tool: a jest run, a vitest run and a build wait for each other. Run them from the directory of the package under test.
 
 - `bin/safe-jest [jest args...]`: adds `--ci` and a worker cap (a caller's own worker argument wins) and drops the watch flags (`--watch`, `--watchAll`, `--watch-all`). 137 also says to retry with `--maxWorkers=1`.
-- `bin/safe-vitest [vitest args...]`: runs `vitest run` (never watch mode, no `--ci`), drops `--watch` and `-w`, and adds the worker flags the installed vitest version accepts: `--maxWorkers=N --minWorkers=1` for vitest 1 to 3 (vitest 2 refuses a lone `--maxWorkers`, its default minimum is higher), `--maxWorkers=N` for vitest 4, none for vitest 0.x or an unknown version (the environment limits above apply). A caller's own worker or pool argument wins.
+- `bin/safe-vitest [vitest args...]`: runs `vitest run` (never watch mode, no `--ci`), drops `--watch` and `-w` and adds the worker flags the installed vitest version accepts (the table is in the script's header). A caller's own worker or pool argument wins, and a leading `run`, `watch` or `dev` from the caller is dropped, so the result is always one `vitest run`.
 
 The `tdd` skill and the dev loop's builder and fixer briefs tell agents to use these for every heavy run.
 
@@ -61,10 +61,9 @@ The `tdd` skill and the dev loop's builder and fixer briefs tell agents to use t
 | `SAFE_RUN_MEMORY_MAX` | `3G` |
 | `SAFE_RUN_WAIT_SECONDS` | `900` |
 | `SAFE_RUN_LOCK_FILE` | `/tmp/safe-run.lock`, shared by all three scripts |
-| `SAFE_RUN_WORKERS` | `2` (the vitest worker limits `safe-run` exports) |
+| `SAFE_RUN_WORKERS` | `2` (the vitest worker limits `safe-run` exports, and the worker count `safe-vitest` and `safe-jest` use) |
 | `SAFE_RUN_SYSTEMD_RUN` | `systemd-run` |
-| `SAFE_JEST_WORKERS`, `SAFE_VITEST_WORKERS` | `2` |
-| `SAFE_JEST_MEMORY_MAX`, `SAFE_JEST_WAIT_SECONDS`, `SAFE_JEST_SYSTEMD_RUN`, `SAFE_JEST_LOCK_FILE` and the `SAFE_VITEST_*` equivalents | the matching `SAFE_RUN_*` value; the wrapper's own name wins, and its lock-file variable gives that wrapper a lock of its own |
+| `SAFE_JEST_WORKERS`, `SAFE_JEST_MEMORY_MAX`, `SAFE_JEST_WAIT_SECONDS`, `SAFE_JEST_SYSTEMD_RUN`, `SAFE_JEST_LOCK_FILE` | the matching `SAFE_RUN_*` value; `safe-jest`'s own name wins, and its lock-file variable gives it a lock of its own |
 | `SAFE_JEST_CMD` | `yarn jest` with a `yarn.lock` in the directory or a parent, `pnpm exec jest` with `pnpm-lock.yaml`, else `npx --no-install jest` |
 | `SAFE_VITEST_CMD` | the same, with `vitest` |
 | `SAFE_VITEST_VERSION` | the version of the `vitest` package found from the current directory |

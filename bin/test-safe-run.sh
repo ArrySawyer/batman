@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Tests for safe-run and safe-vitest. Everything happens in throwaway directories under $TMPDIR, with stub commands and a
 # stub for the memory-limiting command; the machine-wide lock file and the wait limit are overridden by environment variables.
-# The last section runs real vitest installs from a front-end checkout, when one is present (REAL_VITEST_ROOT, default
-# ~/code/monorepo/module-hero-frontends), and says so when it skips.
-# Usage: bin/test-safe-run.sh
+# The last section runs real vitest installs, only when REAL_VITEST_ROOT names a checkout whose packages have vitest
+# installed (node_modules/vitest at packages/*/* or packages/*/*/*); it says so when it does not run.
+# Usage: bin/test-safe-run.sh      or      REAL_VITEST_ROOT=/path/to/checkout bin/test-safe-run.sh
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SAFE_RUN="$HERE/safe-run"
@@ -26,12 +26,14 @@ echo "start ${STUB_LABEL:-run}" >> "$STUB_LOG"
 printf '%s\n' "$@" > "$STUB_ARGS"
 env | grep -E '^(NODE_OPTIONS|MALLOC_ARENA_MAX|VITEST_[A-Z_]*)=' | sort > "$STUB_ENV"
 echo "scope=${STUB_IN_SCOPE:-no}" >> "$STUB_LOG"
-[ -n "${STUB_FD9:-}" ] && readlink "/proc/$$/fd/9" > "$STUB_FD9"
+[ -n "${STUB_FD9:-}" ] && { echo "own=$(readlink "/proc/$$/fd/9")"; echo "parent=$(readlink "/proc/$PPID/fd/9")"; } > "$STUB_FD9"
+[ -n "${STUB_BG:-}" ] && { setsid sleep "$STUB_BG" > /dev/null 2>&1 & echo $! > "$STUB_BG_PID"; }
 [ -n "${STUB_SLEEP:-}" ] && sleep "$STUB_SLEEP"
 [ -n "${STUB_KILL:-}" ] && kill -9 $$
 echo "end ${STUB_LABEL:-run}" >> "$STUB_LOG"
 exit "${STUB_EXIT:-0}"
 STUB
+# Stub systemd-run: logs its options, drops them, and runs the command in a marked scope. A bare probe also passes through here.
 cat > "$WORK/bin/sysd-stub" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$SYSD_LOG"
@@ -47,7 +49,7 @@ export STUB_LOG="$WORK/stub.log" STUB_ARGS="$WORK/args" STUB_ENV="$WORK/env" SYS
 export SAFE_RUN_LOCK_FILE="$WORK/lock" SAFE_RUN_WAIT_SECONDS=5 SAFE_RUN_SYSTEMD_RUN="$WORK/bin/sysd-stub"
 export SAFE_VITEST_CMD="$WORK/bin/cmd-stub"
 export SAFE_JEST_CMD="$WORK/bin/cmd-stub"
-unset SAFE_RUN_MEMORY_MAX SAFE_RUN_WORKERS SAFE_VITEST_WORKERS SAFE_VITEST_VERSION SAFE_JEST_LOCK_FILE
+unset SAFE_RUN_MEMORY_MAX SAFE_RUN_WORKERS SAFE_VITEST_VERSION SAFE_JEST_LOCK_FILE SAFE_JEST_WORKERS
 unset NODE_OPTIONS MALLOC_ARENA_MAX VITEST_MAX_THREADS VITEST_MIN_THREADS VITEST_MAX_FORKS VITEST_MIN_FORKS VITEST_MAX_WORKERS
 
 reset() { rm -f "$STUB_LOG" "$STUB_ARGS" "$STUB_ENV" "$SYSD_LOG" "$WORK/fd9"; : > "$STUB_LOG"; : > "$SYSD_LOG"; }
@@ -62,15 +64,13 @@ has_env() { grep -qxF -- "$1" "$STUB_ENV"; }
 no_env() { ! grep -q -- "^$1=" "$STUB_ENV"; }
 wait_started() { local i; for i in $(seq 100); do grep -qxF "start $1" "$STUB_LOG" && return 0; sleep 0.1; done; return 1; }
 
-echo "== safe-run"
-
 # 1. the command runs unchanged inside the memory scope, nothing is added to its arguments
 reset; run src/a.test.ts --some-flag "a value"
 [ "$(rc)" = 0 ]; check "a clean run exits 0" $? "rc=$(rc) $(cat "$WORK/err")"
 [ "$(cat "$STUB_ARGS")" = "$(printf 'src/a.test.ts\n--some-flag\na value')" ]; check "the command gets its arguments unchanged and none added" $? "$(cat "$STUB_ARGS")"
 grep -q '^scope=yes' "$STUB_LOG"; check "the command runs inside the memory-limiting command" $?
-grep -q -- '--user' "$SYSD_LOG" && grep -q -- '--scope' "$SYSD_LOG" && grep -q 'MemoryMax=3G' "$SYSD_LOG" && grep -q 'MemorySwapMax=0' "$SYSD_LOG" && grep -q -- '-p OOMPolicy=kill' "$SYSD_LOG"
-check "user scope, 3G maximum, no swap, kill the whole run on out of memory" $? "$(cat "$SYSD_LOG")"
+grep -q -- '--user' "$SYSD_LOG" && grep -q -- '--scope' "$SYSD_LOG" && grep -q -- '--collect' "$SYSD_LOG" && grep -q 'MemoryMax=3G' "$SYSD_LOG" && grep -q 'MemorySwapMax=0' "$SYSD_LOG" && grep -q -- '-p OOMPolicy=kill' "$SYSD_LOG"
+check "user scope, collected when done, 3G maximum, no swap, kill the whole run on out of memory" $? "$(cat "$SYSD_LOG")"
 [ ! -s "$WORK/err" ]; check "a clean run prints nothing to stderr" $? "$(cat "$WORK/err")"
 reset; in_proj "$SAFE_RUN" "$WORK/bin/cmd-stub" plain
 [ "$(rc)" = 0 ] && has_arg plain; check "the -- before the command is optional" $? "rc=$(rc) $(cat "$WORK/err")"
@@ -116,14 +116,21 @@ grep -qi 'gave up' "$WORK/err2" && grep -q '1s' "$WORK/err2" && grep -qi 'nothin
 wait "$first"
 ! grep -q 'start second' "$STUB_LOG"; check "the run that gave up never started the command" $? "$(cat "$STUB_LOG")"
 
-# 4. the default lock is not tied to jest, and is the one every wrapper uses
+# 4. the command does not inherit the lock, so a process it leaves running does not keep other runs waiting
+reset; STUB_FD9="$WORK/fd9" STUB_BG=5 STUB_BG_PID="$WORK/bg.pid" run
+[ "$(rc)" = 0 ] && grep -qx 'own=' "$WORK/fd9" && grep -q '^parent=.*lock' "$WORK/fd9"; check "the lock is held by safe-run and is not open in the command" $? "rc=$(rc) $(cat "$WORK/fd9" 2>/dev/null)"
+reset; SAFE_RUN_WAIT_SECONDS=1 run
+[ "$(rc)" = 0 ]; check "a run starts while a process left running by the previous run is still alive" $? "rc=$(rc) $(cat "$WORK/err")"
+kill "$(cat "$WORK/bg.pid")" 2> /dev/null
+
+# 5. the default lock is not tied to jest, and is the one every wrapper uses
 reset; STUB_FD9="$WORK/fd9" SAFE_RUN_LOCK_FILE= SAFE_RUN_WAIT_SECONDS=1 run
-if [ "$(rc)" = 75 ]; then echo "SKIP  default lock file check: another run holds the machine-wide lock right now"
+if [ "$(rc)" = 75 ]; then echo "default lock file check not run: another run holds the machine-wide lock right now"
 else
-  [ "$(cat "$WORK/fd9")" = /tmp/safe-run.lock ]; check "the default lock file is /tmp/safe-run.lock" $? "$(cat "$WORK/fd9" 2>/dev/null)"
+  [ "$(grep '^parent=' "$WORK/fd9")" = parent=/tmp/safe-run.lock ]; check "the default lock file is /tmp/safe-run.lock" $? "$(cat "$WORK/fd9" 2>/dev/null)"
 fi
 
-# 5. defaults exported into the run only when the caller has not set them
+# 6. defaults exported into the run only when the caller has not set them
 reset; run
 has_env NODE_OPTIONS=--max-old-space-size=2304; check "Node heap limit is three quarters of the 3G memory limit" $? "$(cat "$STUB_ENV")"
 has_env MALLOC_ARENA_MAX=2; check "MALLOC_ARENA_MAX defaults to 2" $? "$(cat "$STUB_ENV")"
@@ -142,7 +149,7 @@ has_env MALLOC_ARENA_MAX=8 && has_env VITEST_MAX_THREADS=5 && has_env VITEST_MIN
 reset; SAFE_RUN_WORKERS=3 run; has_env VITEST_MAX_WORKERS=3 && has_env VITEST_MAX_THREADS=3 && has_env VITEST_MIN_THREADS=1; check "SAFE_RUN_WORKERS changes the vitest worker limits" $? "$(cat "$STUB_ENV")"
 reset; SAFE_RUN_WORKERS=1 run; has_env VITEST_MIN_THREADS=1 && has_env VITEST_MAX_THREADS=1; check "the minimum never exceeds the maximum (1 worker)" $? "$(cat "$STUB_ENV")"
 
-# 6. memory limiting unavailable: one note, and the run still happens
+# 7. memory limiting unavailable: one note, and the run still happens
 reset; SAFE_RUN_SYSTEMD_RUN="$WORK/bin/no-such-command" run a
 [ "$(rc)" = 0 ] && has_arg a; check "without systemd-run the run still happens" $? "rc=$(rc)"
 [ "$(wc -l < "$WORK/err")" = 1 ] && grep -qi 'memory limit' "$WORK/err" && grep -qi 'not applied' "$WORK/err"; check "without systemd-run one stderr line says the memory limit is not applied" $? "$(cat "$WORK/err")"
@@ -150,9 +157,7 @@ printf '#!/usr/bin/env bash\necho "probe broke" >&2\nexit 1\n' > "$WORK/bin/sysd
 reset; SAFE_RUN_SYSTEMD_RUN="$WORK/bin/sysd-broken" run a
 [ "$(rc)" = 0 ] && [ "$(wc -l < "$WORK/err")" = 1 ] && grep -q 'probe broke' "$WORK/err"; check "a failing systemd-run probe still runs, with one line giving the reason" $? "$(cat "$WORK/err")"
 
-echo "== safe-vitest"
-
-# 7. vitest run, never watch, no --ci, workers by installed version
+# 8. vitest run, never watch, no --ci, workers by installed version
 reset; SAFE_VITEST_VERSION=2.1.9 vitest src/a.test.ts -t "some name"
 [ "$(rc)" = 0 ]; check "a clean vitest run exits 0" $? "rc=$(rc) $(cat "$WORK/err")"
 [ "$(head -n 1 "$STUB_ARGS")" = run ]; check "it runs 'vitest run'" $? "$(cat "$STUB_ARGS")"
@@ -161,6 +166,12 @@ no_arg --ci; check "--ci is never added" $? "$(cat "$STUB_ARGS")"
 grep -q '^scope=yes' "$STUB_LOG"; check "vitest runs inside the memory-limiting command" $?
 reset; SAFE_VITEST_VERSION=2.1.9 vitest --watch --watch=true -w src/a.test.ts
 no_arg --watch && no_arg --watch=true && no_arg -w && has_arg src/a.test.ts && has_arg run; check "watch flags are dropped, other arguments stay" $? "$(cat "$STUB_ARGS")"
+for word in run watch dev; do
+  reset; SAFE_VITEST_VERSION=2.1.9 vitest $word a.test.ts
+  [ "$(grep -cxE 'run|watch|dev' "$STUB_ARGS")" = 1 ] && [ "$(head -n 1 "$STUB_ARGS")" = run ] && has_arg a.test.ts; check "a leading '$word' from the caller still gives exactly one 'vitest run'" $? "$(cat "$STUB_ARGS")"
+done
+reset; SAFE_VITEST_VERSION=2.1.9 vitest a.test.ts -t run
+[ "$(grep -cx run "$STUB_ARGS")" = 2 ]; check "a 'run' that is not leading (a test name here) is kept" $? "$(cat "$STUB_ARGS")"
 for v in 1.2.2 2.1.9 3.0.9; do
   reset; SAFE_VITEST_VERSION=$v vitest a.test.ts
   has_arg --maxWorkers=2 && has_arg --minWorkers=1; check "vitest $v gets --maxWorkers=2 and --minWorkers=1" $? "$(cat "$STUB_ARGS")"
@@ -172,9 +183,9 @@ reset; SAFE_VITEST_VERSION=0.32.4 vitest a.test.ts
 reset; SAFE_VITEST_VERSION=0.32.4 vitest a.test.ts; head -n 1 "$STUB_ARGS" | grep -qx run; check "vitest 0.x still gets 'run'" $?
 reset; SAFE_VITEST_VERSION=unknown vitest a.test.ts
 ! grep -q -- 'Workers' "$STUB_ARGS" && has_arg run; check "an unrecognised version gets no worker flag, only the environment limits" $? "$(cat "$STUB_ARGS")"
-reset; SAFE_VITEST_WORKERS=4 SAFE_VITEST_VERSION=3.0.9 vitest a.test.ts
-has_arg --maxWorkers=4 && has_arg --minWorkers=1 && has_env VITEST_MAX_THREADS=4; check "SAFE_VITEST_WORKERS changes the worker count (flags and environment)" $? "$(cat "$STUB_ARGS") $(cat "$STUB_ENV")"
-reset; SAFE_VITEST_WORKERS=1 SAFE_VITEST_VERSION=3.0.9 vitest a.test.ts
+reset; SAFE_RUN_WORKERS=4 SAFE_VITEST_VERSION=3.0.9 vitest a.test.ts
+has_arg --maxWorkers=4 && has_arg --minWorkers=1 && has_env VITEST_MAX_THREADS=4; check "SAFE_RUN_WORKERS changes the worker count (flags and environment)" $? "$(cat "$STUB_ARGS") $(cat "$STUB_ENV")"
+reset; SAFE_RUN_WORKERS=1 SAFE_VITEST_VERSION=3.0.9 vitest a.test.ts
 has_arg --maxWorkers=1 && has_arg --minWorkers=1; check "one worker is valid (minimum 1, maximum 1)" $? "$(cat "$STUB_ARGS")"
 for override in "--maxWorkers=3" "--maxWorkers 3" "--max-workers=3" "--minWorkers=1" "--poolOptions.threads.maxThreads=3" "--pool-options.forks.maxForks=3" "--no-file-parallelism" "--fileParallelism=false" "--single-thread"; do
   reset; SAFE_VITEST_VERSION=2.1.9 vitest a.test.ts $override
@@ -183,7 +194,7 @@ done
 reset; SAFE_VITEST_VERSION=2.1.9 vitest -- a.test.ts
 [ "$(head -n 4 "$STUB_ARGS" | tr '\n' ' ')" = "run --maxWorkers=2 --minWorkers=1 -- " ] && [ "$(tail -n 1 "$STUB_ARGS")" = "a.test.ts" ]; check "our arguments come before the caller's --, so they are not taken as test filters" $? "$(cat "$STUB_ARGS")"
 
-# 8. the vitest command: auto-detected from the lock file in the cwd or a parent, overridable
+# 9. the vitest command: auto-detected from the lock file in the cwd or a parent, overridable
 unset SAFE_VITEST_CMD
 export PATH="$WORK/bin:$PATH" SAFE_VITEST_VERSION=2.1.9
 mkdir -p "$WORK/mono/sub/pkg" "$WORK/mono2" "$WORK/mono3"
@@ -197,48 +208,49 @@ reset; SAFE_VITEST_CMD="$WORK/bin/cmd-stub --extra" vitest a.test.ts
 has_arg --extra && [ "$(head -n 1 "$STUB_ARGS")" = --extra ] && has_arg run; check "SAFE_VITEST_CMD overrides the command and may carry its own arguments" $? "$(cat "$STUB_ARGS" 2>/dev/null)"
 unset SAFE_VITEST_VERSION
 
-# 9. one shared lock: a jest run and a vitest run queue behind each other, whichever starts first
-reset
-(cd "$WORK/proj" && STUB_LABEL=jest STUB_SLEEP=1 "$SAFE_JEST" a.test.ts > /dev/null 2>&1) &
-first=$!
-wait_started jest
-(cd "$WORK/proj" && STUB_LABEL=vitest SAFE_VITEST_VERSION=2.1.9 "$SAFE_VITEST" b.test.ts > "$WORK/out2" 2> "$WORK/err2"); rc2=$?
-wait "$first"
-[ "$rc2" = 0 ] && [ "$(grep -v -e '^scope=' "$STUB_LOG" | tr '\n' ',')" = "start jest,end jest,start vitest,end vitest," ] && grep -qi 'waiting' "$WORK/err2"
-check "a vitest run waits for a jest run on the shared lock" $? "rc=$rc2 $(tr '\n' ',' < "$STUB_LOG") $(cat "$WORK/err2")"
-reset
-(cd "$WORK/proj" && STUB_LABEL=vitest STUB_SLEEP=1 SAFE_VITEST_VERSION=2.1.9 "$SAFE_VITEST" a.test.ts > /dev/null 2>&1) &
-first=$!
-wait_started vitest
-(cd "$WORK/proj" && STUB_LABEL=jest "$SAFE_JEST" b.test.ts > "$WORK/out2" 2> "$WORK/err2"); rc2=$?
-wait "$first"
-[ "$rc2" = 0 ] && [ "$(grep -v -e '^scope=' "$STUB_LOG" | tr '\n' ',')" = "start vitest,end vitest,start jest,end jest," ]
-check "a jest run waits for a vitest run on the shared lock" $? "rc=$rc2 $(tr '\n' ',' < "$STUB_LOG")"
-reset
-(cd "$WORK/proj" && STUB_LABEL=vitest STUB_SLEEP=1 SAFE_VITEST_VERSION=2.1.9 "$SAFE_VITEST" a.test.ts > /dev/null 2>&1) &
-first=$!
-wait_started vitest
-(cd "$WORK/proj" && STUB_LABEL=build "$SAFE_RUN" -- "$WORK/bin/cmd-stub" > "$WORK/out2" 2> "$WORK/err2"); rc2=$?
-wait "$first"
-[ "$rc2" = 0 ] && [ "$(grep -v -e '^scope=' "$STUB_LOG" | tr '\n' ',')" = "start vitest,end vitest,start build,end build," ]
-check "a plain safe-run command waits for a vitest run on the shared lock" $? "rc=$rc2 $(tr '\n' ',' < "$STUB_LOG")"
+# 10. one shared lock: a jest run, a vitest run and a plain safe-run command queue behind each other, whichever starts first
+launch() {
+  case "$1" in
+    jest) "$SAFE_JEST" a.test.ts ;;
+    vitest) SAFE_VITEST_VERSION=2.1.9 "$SAFE_VITEST" a.test.ts ;;
+    build) "$SAFE_RUN" -- "$WORK/bin/cmd-stub" ;;
+  esac
+}
+# queues <first> <second>: the first run holds the lock for a second; the second waits, then runs after it. Sets QUEUE_INFO.
+queues() {
+  local first="$1" second="$2" rc2 pid
+  reset
+  (cd "$WORK/proj" && export STUB_LABEL="$first" STUB_SLEEP=1 && launch "$first") > /dev/null 2>&1 &
+  pid=$!
+  wait_started "$first"
+  (cd "$WORK/proj" && export STUB_LABEL="$second" && launch "$second") > "$WORK/out2" 2> "$WORK/err2"; rc2=$?
+  wait "$pid"
+  QUEUE_INFO="rc=$rc2 $(tr '\n' ',' < "$STUB_LOG") $(cat "$WORK/err2")"
+  [ "$rc2" = 0 ] && [ "$(grep -v -e '^scope=' "$STUB_LOG" | tr '\n' ',')" = "start $first,end $first,start $second,end $second," ] && grep -qi 'waiting' "$WORK/err2"
+}
+queues jest vitest; check "a vitest run waits for a jest run on the shared lock" $? "$QUEUE_INFO"
+queues vitest jest; check "a jest run waits for a vitest run on the shared lock" $? "$QUEUE_INFO"
+queues vitest build; check "a plain safe-run command waits for a vitest run on the shared lock" $? "$QUEUE_INFO"
+reset; SAFE_JEST_WORKERS=3 in_proj "$SAFE_JEST" a.test.ts
+has_arg --maxWorkers=3 && has_env VITEST_MAX_WORKERS=3 && has_env VITEST_MAX_THREADS=3; check "SAFE_JEST_WORKERS sets safe-jest's worker flag and the shared worker limits alike" $? "$(cat "$STUB_ARGS") $(cat "$STUB_ENV")"
+reset; SAFE_RUN_WORKERS=3 in_proj "$SAFE_JEST" a.test.ts
+has_arg --maxWorkers=3; check "safe-jest follows SAFE_RUN_WORKERS when SAFE_JEST_WORKERS is not set, as safe-vitest does" $? "$(cat "$STUB_ARGS")"
 reset; STUB_KILL=1 vitest a.test.ts
 [ "$(rc)" = 137 ] && grep -qi 'memory' "$WORK/err" && grep -q 'safe-vitest' "$WORK/err"; check "a killed vitest run keeps 137 and the message names safe-vitest" $? "rc=$(rc) $(cat "$WORK/err")"
 
-echo "== real vitest installs"
-
-# 10. real vitest, one tiny test file per installed version (never a project's own tests). A throwaway directory gets the
+# 11. real vitest, one tiny test file per installed version (never a project's own tests). A throwaway directory gets the
 # package's node_modules by symlink, a one-line test, and runs through safe-vitest with the stub scope and a throwaway lock.
-REAL_ROOT="${REAL_VITEST_ROOT:-$HOME/code/monorepo/module-hero-frontends}"
 declare -A REAL_PKG
-for pkg in "$REAL_ROOT"/packages/*/* "$REAL_ROOT"/packages/*/*/*; do
-  [ -e "$pkg/node_modules/vitest/package.json" ] || continue
-  v="$(node -p "require('$pkg/node_modules/vitest/package.json').version" 2> /dev/null)" || continue
-  major_minor="${v%.*}"
-  [ -n "${REAL_PKG[$major_minor]:-}" ] || REAL_PKG[$major_minor]="$pkg"
-done
+if [ -n "${REAL_VITEST_ROOT:-}" ]; then
+  for pkg in "$REAL_VITEST_ROOT"/packages/*/* "$REAL_VITEST_ROOT"/packages/*/*/*; do
+    [ -e "$pkg/node_modules/vitest/package.json" ] || continue
+    v="$(node -p "require('$pkg/node_modules/vitest/package.json').version" 2> /dev/null)" || continue
+    major_minor="${v%.*}"
+    [ -n "${REAL_PKG[$major_minor]:-}" ] || REAL_PKG[$major_minor]="$pkg"
+  done
+fi
 if [ "${#REAL_PKG[@]}" -eq 0 ]; then
-  echo "SKIP  no vitest installs found under $REAL_ROOT/packages; set REAL_VITEST_ROOT to a checkout with installed dependencies"
+  echo "real vitest checks not run: set REAL_VITEST_ROOT to a checkout whose packages have vitest installed"
 else
   unset SAFE_VITEST_CMD SAFE_VITEST_VERSION
   for key in "${!REAL_PKG[@]}"; do
@@ -251,7 +263,7 @@ else
     export SAFE_VITEST_CMD="node $pkg/node_modules/vitest/vitest.mjs"
     (cd "$d" && "$SAFE_VITEST" a.test.ts) > "$WORK/out" 2> "$WORK/err"; r=$?
     [ "$r" = 0 ] && grep -qiE '1 passed|Tests +1 passed' "$WORK/out"; check "real vitest $version runs one test file through safe-vitest" $? "rc=$r $(tail -n 8 "$WORK/out") $(cat "$WORK/err")"
-    (cd "$d" && SAFE_VITEST_WORKERS=1 "$SAFE_VITEST" a.test.ts) > "$WORK/out" 2> "$WORK/err"; r=$?
+    (cd "$d" && SAFE_RUN_WORKERS=1 "$SAFE_VITEST" a.test.ts) > "$WORK/out" 2> "$WORK/err"; r=$?
     [ "$r" = 0 ]; check "real vitest $version runs with one worker" $? "rc=$r $(tail -n 8 "$WORK/out") $(cat "$WORK/err")"
     ps_left="$(pgrep -f "vitest.*$d" || true)"
     [ -z "$ps_left" ]; check "real vitest $version leaves no process behind" $? "$ps_left"

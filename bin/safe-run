@@ -9,9 +9,11 @@
 #   run over the limit is killed alone.
 # - The exit status is the command's. 137 (killed), 143 (stopped after a kill) and 134 (Node out of heap) are reported as
 #   probable memory kills.
-# - Exports, unless the caller set them: a Node heap limit (about 3/4 of the memory limit, so Node fails with its own
-#   error before the system kills it), MALLOC_ARENA_MAX=2, and vitest's worker limits (VITEST_MAX_THREADS, VITEST_MAX_FORKS,
-#   VITEST_MIN_THREADS and VITEST_MIN_FORKS for vitest 0.32 to 3, VITEST_MAX_WORKERS for vitest 4).
+# - Exports, unless the caller set them: a Node heap limit of about 3/4 of the memory limit, MALLOC_ARENA_MAX=2, and vitest's
+#   worker limits (VITEST_MAX_THREADS, VITEST_MAX_FORKS, VITEST_MIN_THREADS and VITEST_MIN_FORKS for vitest 0.32 to 3,
+#   VITEST_MAX_WORKERS for vitest 4). The heap limit is per Node process, so it lets a single Node process fail with its own
+#   error before the system kills it; with several processes (workers) the memory limit can still be hit first.
+# - The command does not inherit the lock: a process it leaves running after the run ends does not keep other runs waiting.
 #
 # Environment (defaults in brackets):
 #   SAFE_RUN_MEMORY_MAX (3G)  SAFE_RUN_WAIT_SECONDS (900)  SAFE_RUN_LOCK_FILE (/tmp/safe-run.lock)  SAFE_RUN_WORKERS (2)
@@ -53,7 +55,6 @@ if ! flock -n 9; then
   say "got my turn after ${SECONDS}s of waiting"
 fi
 
-# The Node heap limit in MB: three quarters of the memory limit, from a number with an optional K, M, G or T suffix.
 heap_mb="$(awk -v m="$memory_max" 'BEGIN {
   if (match(m, /^[0-9]+(\.[0-9]+)?[KMGT]?$/) == 0) exit
   u = substr(m, length(m), 1); n = m + 0
@@ -67,11 +68,10 @@ esac
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 export VITEST_MAX_THREADS="${VITEST_MAX_THREADS:-$workers}" VITEST_MAX_FORKS="${VITEST_MAX_FORKS:-$workers}"
 export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$workers}"
-min_workers=1
-export VITEST_MIN_THREADS="${VITEST_MIN_THREADS:-$min_workers}" VITEST_MIN_FORKS="${VITEST_MIN_FORKS:-$min_workers}"
+export VITEST_MIN_THREADS="${VITEST_MIN_THREADS:-1}" VITEST_MIN_FORKS="${VITEST_MIN_FORKS:-1}"
 
 # OOMPolicy=kill: by default the scope only stops the command (SIGTERM, exit 143) when the OOM killer takes one of its children.
-limit=(--user --scope --quiet -p "MemoryMax=$memory_max" -p MemorySwapMax=0 -p OOMPolicy=kill)
+limit=(--user --scope --quiet --collect -p "MemoryMax=$memory_max" -p MemorySwapMax=0 -p OOMPolicy=kill)
 if ! command -v "$systemd_run" > /dev/null 2>&1; then
   say "memory limit not applied: $systemd_run not found; running without it"
   runner=()
@@ -82,7 +82,7 @@ else
   runner=()
 fi
 
-"${runner[@]}" "$@"
+"${runner[@]}" "$@" 9>&-
 status=$?
 case "$status" in
   137) say "the run was killed (exit 137), most likely for going over the $memory_max memory limit; this is not a $failure. $retry_hint" ;;

@@ -2,40 +2,28 @@
 # Run vitest one run at a time on this machine, inside a memory limit, so several agents testing at once cannot exhaust RAM.
 # Usage: safe-vitest [vitest args...]      (run it from the directory of the package whose tests you want)
 #
-# A thin wrapper over safe-run, which holds the machine-wide lock (shared with every safe-* script) and the memory limit
-# and keeps vitest's exit status. This script runs `vitest run` (never watch mode) in the current directory with the repo's
-# own runner, adds no --ci, drops the watch flags, and adds the worker settings the installed vitest version accepts:
-#   vitest 1 to 3: --maxWorkers=N --minWorkers=1 (vitest 2 rejects a lone --maxWorkers, its default minimum is higher)
-#   vitest 4:      --maxWorkers=N (it has no minimum)
+# A thin wrapper over safe-run, which holds the machine-wide lock (shared with every safe-* script), the memory limit and
+# the memory-kill messages, and keeps vitest's exit status. This script runs exactly one `vitest run` (never watch mode; a
+# leading run, watch or dev from the caller is dropped) in the current directory with the repo's own runner, adds no --ci,
+# drops the watch flags, and adds the worker settings the installed vitest version accepts:
+#   vitest 1 to 3: --maxWorkers=N --minWorkers=1
+#   vitest 4:      --maxWorkers=N
 #   vitest 0.x or an unknown version: no worker flag; safe-run's VITEST_*_THREADS/FORKS/WORKERS variables apply.
 # A caller's own worker or pool argument wins.
 #
-# Environment (defaults in brackets):
-#   SAFE_VITEST_WORKERS (2)  SAFE_VITEST_MEMORY_MAX (3G)  SAFE_VITEST_WAIT_SECONDS (900)  SAFE_VITEST_SYSTEMD_RUN (systemd-run)
-#   SAFE_VITEST_LOCK_FILE (the shared safe-run lock, /tmp/safe-run.lock; set it to use a lock of its own)
+# Environment (defaults in brackets): the SAFE_RUN_* settings of safe-run (SAFE_RUN_WORKERS is N above), and
 #   SAFE_VITEST_CMD (yarn vitest | pnpm exec vitest | npx --no-install vitest, by lock file)
 #   SAFE_VITEST_VERSION (the version of the vitest package found from the current directory)
-# The SAFE_VITEST_* names win over the matching SAFE_RUN_* names.
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
-workers="${SAFE_VITEST_WORKERS:-2}"
-
-if [ -n "${SAFE_VITEST_CMD:-}" ]; then
-  read -ra vitest_cmd <<< "$SAFE_VITEST_CMD"
-else
-  vitest_cmd=(npx --no-install vitest)
-  dir="$PWD"
-  while :; do
-    if [ -e "$dir/yarn.lock" ]; then vitest_cmd=(yarn vitest); break; fi
-    if [ -e "$dir/pnpm-lock.yaml" ]; then vitest_cmd=(pnpm exec vitest); break; fi
-    [ "$dir" = "/" ] && break
-    dir="$(dirname "$dir")"
-  done
-fi
+. "$HERE/safe-wrapper.sh"
+workers="${SAFE_RUN_WORKERS:-2}"
+choose_runner vitest
 
 version="${SAFE_VITEST_VERSION:-$(node -p "require('vitest/package.json').version" 2> /dev/null)}"
 major="${version%%.*}"
 
+case "${1:-}" in run|watch|dev) shift ;; esac
 rest=(); own_workers=0
 for a in "$@"; do
   case "$a" in
@@ -56,10 +44,4 @@ if [ "$own_workers" -eq 0 ]; then
 fi
 args+=("${rest[@]}")
 
-export SAFE_RUN_WORKERS="$workers"
-export SAFE_RUN_MEMORY_MAX="${SAFE_VITEST_MEMORY_MAX:-${SAFE_RUN_MEMORY_MAX:-}}"
-export SAFE_RUN_WAIT_SECONDS="${SAFE_VITEST_WAIT_SECONDS:-${SAFE_RUN_WAIT_SECONDS:-}}"
-export SAFE_RUN_LOCK_FILE="${SAFE_VITEST_LOCK_FILE:-${SAFE_RUN_LOCK_FILE:-}}"
-export SAFE_RUN_SYSTEMD_RUN="${SAFE_VITEST_SYSTEMD_RUN:-${SAFE_RUN_SYSTEMD_RUN:-}}"
-export SAFE_RUN_LABEL=safe-vitest SAFE_RUN_KIND=test SAFE_RUN_RETRY_HINT="Retry with SAFE_VITEST_WORKERS=1, or run fewer test files."
-exec "$HERE/safe-run" -- "${vitest_cmd[@]}" "${args[@]}"
+hand_off vitest "$workers" "Retry with SAFE_RUN_WORKERS=1, or run fewer test files." "${args[@]}"

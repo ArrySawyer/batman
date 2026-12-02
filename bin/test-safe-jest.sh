@@ -147,8 +147,7 @@ export SAFE_JEST_CMD="$WORK/bin/jest-stub"
 reset; SAFE_JEST_CMD="$WORK/bin/jest-stub --extra" run a.test.ts
 has_arg --extra; check "SAFE_JEST_CMD overrides the command and may carry its own arguments" $? "$(cat "$STUB_ARGS" 2>/dev/null)"
 
-# 11. safe-jest is a wrapper over safe-run: the shared SAFE_RUN_* names work when no SAFE_JEST_* name is set, and the
-# SAFE_JEST_* names win over them
+# 11. the shared SAFE_RUN_* names apply when no SAFE_JEST_* name is set, and the SAFE_JEST_* names win over them
 reset; SAFE_JEST_LOCK_FILE= SAFE_RUN_LOCK_FILE="$WORK/shared-lock" SAFE_RUN_MEMORY_MAX=2G run a.test.ts
 grep -q 'MemoryMax=2G' "$SYSD_LOG" && [ -e "$WORK/shared-lock" ]; check "SAFE_RUN_MEMORY_MAX and SAFE_RUN_LOCK_FILE apply when the SAFE_JEST_* ones are not set" $? "$(cat "$SYSD_LOG")"
 reset; SAFE_RUN_MEMORY_MAX=2G SAFE_JEST_MEMORY_MAX=1G run a.test.ts
