@@ -47,7 +47,7 @@ A project's own skills live in its own repo. To get them on every session, pass 
 
 ## Running jest safely
 
-Agents run jest through `bin/safe-jest [jest args...]`, from the directory of the package under test. It takes one machine-wide `flock` lock for the whole run (runs queue, up to a wait limit, then exit 75), adds `--ci` and a worker cap (a caller's own worker argument wins), drops `--watch` and `--watchAll`, and starts jest in a user-level `systemd-run` scope with a memory maximum and no swap (without it, it says so on one line and runs anyway). The exit status is jest's; 137 gets a note that the run was most likely killed for memory and should be retried with `--maxWorkers=1`. The `tdd` skill and the dev loop's builder and fixer briefs tell agents to use it for jest projects.
+Agents run jest through `bin/safe-jest [jest args...]`, from the directory of the package under test. It takes one machine-wide `flock` lock for the whole run (runs queue, up to a wait limit, then exit 75), adds `--ci` and a worker cap (a caller's own worker argument wins), drops the watch flags (`--watch`, `--watchAll`, `--watch-all`), and starts jest in a user-level `systemd-run` scope with a memory maximum and no swap (without it, it says so on one line and runs anyway). The exit status is jest's; 137 gets a note that the run was most likely killed for memory and should be retried with `--maxWorkers=1`. Children that outlive jest inherit the lock and keep it until they exit (`flock -o`/`--close` is not used on purpose). The `tdd` skill and the dev loop's builder and fixer briefs tell agents to use it for jest projects.
 
 | Environment variable | Default |
 | --- | --- |

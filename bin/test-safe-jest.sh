@@ -48,6 +48,8 @@ run() { (cd "$WORK/proj" && "$SCRIPT" "$@") > "$WORK/out" 2> "$WORK/err"; echo $
 rc() { cat "$WORK/rc"; }
 has_arg() { grep -qxF -- "$1" "$STUB_ARGS"; }
 no_arg() { ! grep -qxF -- "$1" "$STUB_ARGS"; }
+# Waits (up to 10s) until the stub log shows that run $1 started, i.e. it holds the lock.
+wait_started() { local i; for i in $(seq 100); do grep -qxF "start $1" "$STUB_LOG" && return 0; sleep 0.1; done; return 1; }
 
 # 1. arguments pass through, --ci and the default workers are added, the run is inside the memory scope
 reset; run src/a.test.ts --testNamePattern "some name"
@@ -58,21 +60,29 @@ has_arg --maxWorkers=2; check "two workers by default" $?
 grep -q '^scope=yes' "$STUB_LOG"; check "jest runs inside the memory-limiting command" $?
 grep -q -- '--user' "$SYSD_LOG" && grep -q -- '--scope' "$SYSD_LOG" && grep -q 'MemoryMax=3G' "$SYSD_LOG" && grep -q 'MemorySwapMax=0' "$SYSD_LOG"
 check "memory maximum is 3G by default and swap is zero, in a user scope" $? "$(cat "$SYSD_LOG")"
+grep -q -- '-p OOMPolicy=kill' "$SYSD_LOG"; check "the scope kills the whole run when memory runs out (OOMPolicy=kill), so the exit is 137 not 143" $? "$(cat "$SYSD_LOG")"
 [ ! -s "$WORK/err" ]; check "a clean run prints nothing to stderr" $? "$(cat "$WORK/err")"
 
 # 2. watch flags are dropped
-reset; run --watch --watchAll --watch=true --watchAll=false src/a.test.ts
-no_arg --watch && no_arg --watchAll && no_arg --watch=true && no_arg --watchAll=false; check "watch and watch-all arguments are dropped" $? "$(cat "$STUB_ARGS")"
+reset; run --watch --watchAll --watch=true --watchAll=false --watch-all --watch-all=true src/a.test.ts
+no_arg --watch && no_arg --watchAll && no_arg --watch=true && no_arg --watchAll=false && no_arg --watch-all && no_arg --watch-all=true; check "watch and watch-all arguments are dropped" $? "$(cat "$STUB_ARGS")"
 has_arg src/a.test.ts; check "other arguments next to the dropped ones stay" $?
 
 # 3. workers: env default, caller override
 reset; SAFE_JEST_WORKERS=4 run a.test.ts
 has_arg --maxWorkers=4; check "SAFE_JEST_WORKERS changes the default" $?
-for override in "--maxWorkers=3" "--maxWorkers 3" "-w 3" "-w=3" "--runInBand" "-i"; do
+for override in "--maxWorkers=3" "--maxWorkers 3" "--max-workers=3" "--max-workers 3" "-w 3" "-w=3" "-w3" "--runInBand" "--run-in-band" "-i"; do
   reset; run a.test.ts $override
   no_arg --maxWorkers=2; check "caller's $override wins over the default" $? "$(cat "$STUB_ARGS")"
   has_arg "${override%% *}"; check "caller's $override reaches jest" $?
 done
+
+# 3b. --ci and the worker cap come before the caller's arguments, so a caller's "--" cannot turn them into test patterns
+reset; run -- a.test.ts
+[ "$(head -n 3 "$STUB_ARGS" | tr '\n' ' ')" = "--ci --maxWorkers=2 -- " ] && [ "$(tail -n 1 "$STUB_ARGS")" = "a.test.ts" ]
+check "--ci and the worker cap come before the caller's -- and test paths" $? "$(cat "$STUB_ARGS")"
+reset; run -w 3 a.test.ts
+[ "$(head -n 1 "$STUB_ARGS")" = "--ci" ] && no_arg --maxWorkers=2; check "--ci comes first even when the caller gives its own worker argument" $? "$(cat "$STUB_ARGS")"
 
 # 4. memory limit env
 reset; SAFE_JEST_MEMORY_MAX=1G run a.test.ts
@@ -94,7 +104,7 @@ reset; SAFE_JEST_WAIT_SECONDS=1 run a.test.ts
 reset
 (cd "$WORK/proj" && STUB_LABEL=first STUB_SLEEP=1 "$SCRIPT" a.test.ts > /dev/null 2>&1) &
 first=$!
-sleep 0.4
+wait_started first
 (cd "$WORK/proj" && STUB_LABEL=second "$SCRIPT" b.test.ts > "$WORK/out2" 2> "$WORK/err2"); rc2=$?
 wait "$first"
 [ "$rc2" = 0 ]; check "the second run waits and then succeeds" $? "rc=$rc2 $(cat "$WORK/err2")"
@@ -106,7 +116,7 @@ grep -qi 'waiting' "$WORK/err2"; check "the waiting run says it is waiting for i
 reset
 (cd "$WORK/proj" && STUB_LABEL=first STUB_SLEEP=3 "$SCRIPT" a.test.ts > /dev/null 2>&1) &
 first=$!
-sleep 0.4
+wait_started first
 (cd "$WORK/proj" && STUB_LABEL=second SAFE_JEST_WAIT_SECONDS=1 "$SCRIPT" b.test.ts > "$WORK/out2" 2> "$WORK/err2"); rc2=$?
 [ "$rc2" = 75 ]; check "after the wait limit the script exits 75" $? "rc=$rc2"
 grep -qi 'gave up\|giving up\|timed out' "$WORK/err2" && grep -q '1' "$WORK/err2"; check "the wait-limit message is clear" $? "$(cat "$WORK/err2")"
@@ -129,10 +139,10 @@ export PATH="$WORK/bin:$PATH"
 mkdir -p "$WORK/mono/sub/pkg" "$WORK/mono2" "$WORK/mono3"
 touch "$WORK/mono/yarn.lock" "$WORK/mono2/pnpm-lock.yaml"
 cmd_in() { reset; (cd "$1" && "$SCRIPT" x.test.ts) > "$WORK/out" 2> "$WORK/err"; }
-cmd_in "$WORK/mono/sub/pkg" >/dev/null; grep -q '^yarn jest x.test.ts' "$STUB_ARGS"
+cmd_in "$WORK/mono/sub/pkg" >/dev/null; grep -q '^yarn jest .*x.test.ts' "$STUB_ARGS"
 check "yarn.lock in a parent directory selects yarn jest" $? "$(cat "$STUB_ARGS")"
-cmd_in "$WORK/mono2"; grep -q '^pnpm exec jest x.test.ts' "$STUB_ARGS"; check "pnpm-lock.yaml selects pnpm exec jest" $? "$(cat "$STUB_ARGS")"
-cmd_in "$WORK/mono3"; grep -q '^npx --no-install jest x.test.ts' "$STUB_ARGS"; check "no lock file selects npx --no-install jest" $? "$(cat "$STUB_ARGS")"
+cmd_in "$WORK/mono2"; grep -q '^pnpm exec jest .*x.test.ts' "$STUB_ARGS"; check "pnpm-lock.yaml selects pnpm exec jest" $? "$(cat "$STUB_ARGS")"
+cmd_in "$WORK/mono3"; grep -q '^npx --no-install jest .*x.test.ts' "$STUB_ARGS"; check "no lock file selects npx --no-install jest" $? "$(cat "$STUB_ARGS")"
 export SAFE_JEST_CMD="$WORK/bin/jest-stub"
 reset; SAFE_JEST_CMD="$WORK/bin/jest-stub --extra" run a.test.ts
 has_arg --extra; check "SAFE_JEST_CMD overrides the command and may carry its own arguments" $? "$(cat "$STUB_ARGS" 2>/dev/null)"

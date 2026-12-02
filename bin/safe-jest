@@ -4,7 +4,7 @@
 #
 # - Takes one machine-wide lock (flock) for the whole run; the OS drops it however the run ends. Other runs queue,
 #   up to the wait limit, then exit 75.
-# - Runs jest in the current directory with the repo's own runner, adds --ci and a worker cap, drops --watch/--watchAll.
+# - Runs jest in the current directory with the repo's own runner, adds --ci and a worker cap, drops the watch flags.
 # - Starts jest in a user-level systemd scope with a memory maximum and no swap, so a run over the limit is killed alone.
 # - The exit status is jest's. 137 (SIGKILL) usually means the memory limit killed it, and is reported as such.
 #
@@ -33,16 +33,18 @@ else
   done
 fi
 
-args=(); own_workers=0
+rest=(); own_workers=0
 for a in "$@"; do
   case "$a" in
-    --watch|--watch=*|--watchAll|--watchAll=*) ;;
-    --maxWorkers|--maxWorkers=*|-w|-w=*|--runInBand|-i) own_workers=1; args+=("$a") ;;
-    *) args+=("$a") ;;
+    --watch|--watch=*|--watchAll|--watchAll=*|--watch-all|--watch-all=*) ;;
+    --maxWorkers|--maxWorkers=*|--max-workers|--max-workers=*|-w|-w=*|-w[0-9]*|--runInBand|--run-in-band|-i) own_workers=1; rest+=("$a") ;;
+    *) rest+=("$a") ;;
   esac
 done
-args+=(--ci)
+# Ours go first: a caller's "--" would turn anything after it into test path patterns.
+args=(--ci)
 [ "$own_workers" -eq 0 ] && args+=("--maxWorkers=$workers")
+args+=("${rest[@]}")
 
 command -v flock > /dev/null || { say "flock is not installed, so runs cannot take turns; refusing to run"; exit 1; }
 exec 9> "$lock_file" || { say "cannot open the lock file $lock_file"; exit 1; }
@@ -57,7 +59,8 @@ if ! flock -n 9; then
   [ "$status" -eq 0 ] || { say "could not take the lock $lock_file"; exit 1; }
 fi
 
-limit=(--user --scope --quiet -p "MemoryMax=$memory_max" -p MemorySwapMax=0)
+# OOMPolicy=kill: by default the scope only stops jest (SIGTERM, exit 143) when the OOM killer takes one of its workers.
+limit=(--user --scope --quiet -p "MemoryMax=$memory_max" -p MemorySwapMax=0 -p OOMPolicy=kill)
 if ! command -v "$systemd_run" > /dev/null 2>&1; then
   say "memory limit not applied: $systemd_run not found; running without it"
   runner=()
