@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Run jest one run at a time on this machine, inside a memory limit, so several agents testing at once cannot exhaust RAM.
+# Usage: safe-jest [jest args...]      (run it from the directory of the package whose tests you want)
+#
+# - Takes one machine-wide lock (flock) for the whole run; the OS drops it however the run ends. Other runs queue,
+#   up to the wait limit, then exit 75.
+# - Runs jest in the current directory with the repo's own runner, adds --ci and a worker cap, drops the watch flags.
+# - Starts jest in a user-level systemd scope with a memory maximum and no swap, so a run over the limit is killed alone.
+# - The exit status is jest's. 137 (SIGKILL) usually means the memory limit killed it, and is reported as such.
+#
+# Environment (defaults in brackets):
+#   SAFE_JEST_WORKERS (2)  SAFE_JEST_MEMORY_MAX (3G)  SAFE_JEST_WAIT_SECONDS (900)  SAFE_JEST_LOCK_FILE (/tmp/safe-jest.lock)
+#   SAFE_JEST_CMD (yarn jest | pnpm exec jest | npx --no-install jest, by lock file)  SAFE_JEST_SYSTEMD_RUN (systemd-run)
+
+workers="${SAFE_JEST_WORKERS:-2}"
+memory_max="${SAFE_JEST_MEMORY_MAX:-3G}"
+wait_seconds="${SAFE_JEST_WAIT_SECONDS:-900}"
+lock_file="${SAFE_JEST_LOCK_FILE:-/tmp/safe-jest.lock}"
+systemd_run="${SAFE_JEST_SYSTEMD_RUN:-systemd-run}"
+
+say() { echo "safe-jest: $*" >&2; }
+
+if [ -n "${SAFE_JEST_CMD:-}" ]; then
+  read -ra jest_cmd <<< "$SAFE_JEST_CMD"
+else
+  jest_cmd=(npx --no-install jest)
+  dir="$PWD"
+  while :; do
+    if [ -e "$dir/yarn.lock" ]; then jest_cmd=(yarn jest); break; fi
+    if [ -e "$dir/pnpm-lock.yaml" ]; then jest_cmd=(pnpm exec jest); break; fi
+    [ "$dir" = "/" ] && break
+    dir="$(dirname "$dir")"
+  done
+fi
+
+rest=(); own_workers=0
+for a in "$@"; do
+  case "$a" in
+    --watch|--watch=*|--watchAll|--watchAll=*|--watch-all|--watch-all=*) ;;
+    --maxWorkers|--maxWorkers=*|--max-workers|--max-workers=*|-w|-w=*|-w[0-9]*|--runInBand|--run-in-band|-i) own_workers=1; rest+=("$a") ;;
+    *) rest+=("$a") ;;
+  esac
+done
+# Ours go first: a caller's "--" would turn anything after it into test path patterns.
+args=(--ci)
+[ "$own_workers" -eq 0 ] && args+=("--maxWorkers=$workers")
+args+=("${rest[@]}")
+
+command -v flock > /dev/null || { say "flock is not installed, so runs cannot take turns; refusing to run"; exit 1; }
+exec 9> "$lock_file" || { say "cannot open the lock file $lock_file"; exit 1; }
+if ! flock -n 9; then
+  say "another test run holds the lock ($lock_file); waiting up to ${wait_seconds}s for my turn"
+  flock -w "$wait_seconds" -E 75 9
+  status=$?
+  if [ "$status" -eq 75 ]; then
+    say "gave up after waiting ${wait_seconds}s for another test run to finish; nothing was run. Retry later."
+    exit 75
+  fi
+  [ "$status" -eq 0 ] || { say "could not take the lock $lock_file"; exit 1; }
+fi
+
+# OOMPolicy=kill: by default the scope only stops jest (SIGTERM, exit 143) when the OOM killer takes one of its workers.
+limit=(--user --scope --quiet -p "MemoryMax=$memory_max" -p MemorySwapMax=0 -p OOMPolicy=kill)
+if ! command -v "$systemd_run" > /dev/null 2>&1; then
+  say "memory limit not applied: $systemd_run not found; running without it"
+  runner=()
+elif probe="$("$systemd_run" "${limit[@]}" true 2>&1)"; then
+  runner=("$systemd_run" "${limit[@]}")
+else
+  say "memory limit not applied: $systemd_run --user is not usable (${probe//$'\n'/ }); running without it"
+  runner=()
+fi
+
+"${runner[@]}" "${jest_cmd[@]}" "${args[@]}"
+status=$?
+if [ "$status" -eq 137 ]; then
+  say "the run was killed (exit 137), most likely for going over the $memory_max memory limit; this is not a test failure. Retry with --maxWorkers=1."
+fi
+exit "$status"
