@@ -1,0 +1,18 @@
+# Entry points and set up
+
+Read this at the start of a run (loop thread). `$DL`, `<root>` and `<marker>` are defined in [SKILL.md](SKILL.md).
+
+## Entry points
+
+- **"start"** (the first `/dev-loop` after `to-tickets` or `to-feature`): the feature's PR tickets and their build tickets are the files `to-tickets` just wrote in the feature folder (the brief names the folder). Start at **Set up**.
+- **"continue"**: read the feature folder (`$DL local snapshot`) for every ticket's status and state, and list the sub-agents you started that are still running (project notes, **Continue**). Each child belongs to one issue: a builder to its build ticket (or to a PR ticket built directly); a reviewer, fixer or base updater to its PR ticket. A child still running makes its issue `inFlight: true`. For a child that finished since its result was last recorded, read its result and pass it as that issue's one-shot fields ([decisions.md](decisions.md), **Record results**). Every issue you now know has no running child gets `inFlight: false`, so a stale dispatch stamp doesn't hold it. Then, before **Set up**, run the **Feedback** catch-up ([feedback.md](feedback.md)) for every handed-off open PR (the session may have stopped since the watcher last ran; `feedback` is idempotent, so nothing is lost, only delayed) and start the watcher if it is not running for this feature ([sweep.md](sweep.md)). Then start at **Set up**. For an issue paused at `needs-human` that a person has answered since its question, pass the reply as `answer` on that issue (see [messages.md](messages.md), **Answers**).
+- **"address the review"** (optionally naming PR tickets; default every PR ticket at `needs-human`): for each such PR with an open PR, run the **Feedback** catch-up first; with nothing pending, stop for that PR. Otherwise set `addressReview` to the id of the person's message (its message id in the tool, else its timestamp) on that snapshot and start at **Set up**; the fix is briefed with the pending comments, all of them (no triage, no cap). Use the same id on every tick while that message is in play; only a new request from the person gets a new id.
+- **A watcher report** (the feature's `pr-watch` background command exits): handle it as [sweep.md](sweep.md) says.
+
+A PR ticket's PR is found by its `Branch:` line ([snapshot.md](snapshot.md)). If the person names a different PR for a PR ticket when starting the loop, use it as given, and ask only if its head branch differs from the PR ticket's branch.
+
+## Set up
+
+1. `$DL config`: the builder, reviewer and fixer models, the round cap `maxRounds` (1 to 3): at most that many fix passes per PR ticket, each followed by a review, the last loop ending with a final check review; a clean review stops the loop early; if the final check review still finds problems the PR ticket goes to `needs-human`. Also the optional `maxParallel` (absent means no cap), `agentMarker` (the marker, `<marker>`) and `maxFeedbackFixes` (the cap of feedback fix passes per PR). The CLI refuses a config whose reviewer shares a model with the builder or the fixer.
+2. Check that you can start a sub-agent on every configured provider and model ([main-thread.md](main-thread.md), **Starting sub-agents**). If not, check again a couple of times, then stop and raise it to a person ([messages.md](messages.md)): what is missing, what failed, the link. Never fall back to a sub-agent on your own model.
+3. **Mirror**: when the project has one ([mirror.md](mirror.md)), run its sync now, before the first tick. It may replace the PR tickets' `Branch:` lines, so take every snapshot after it. A sync that cannot complete stops the run here (raise it as [messages.md](messages.md) says; nothing builds).

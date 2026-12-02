@@ -1,0 +1,8 @@
+{
+  "name": "dev-loop",
+  "private": true,
+  "type": "module",
+  "bin": { "dev-loop": "bin/dev-loop.js", "pr-watch": "bin/pr-watch.js" },
+  "scripts": { "test": "node --test test/*.test.js" },
+  "engines": { "node": ">=20" }
+}
