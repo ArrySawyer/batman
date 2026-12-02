@@ -33,7 +33,7 @@ When the shape of that interface is itself in question (how deep the module is, 
 
 ## Running the tests
 
-When the project's test runner is jest, run it through `$BATMAN_HOME/bin/safe-jest` (default `~/code/batman/bin/safe-jest`), from the directory of the package under test, with the arguments you would give jest (files, `--testNamePattern`, your own `--maxWorkers`). It takes a machine-wide lock so test runs take turns, caps the workers and the memory of each run, adds `--ci` and drops `--watch`. Never leave a run in watch mode. Exit 75 means it waited too long for its turn; exit 137 means the run was killed for memory (retry with `--maxWorkers=1`). Neither is a failing test.
+Run tests through the core's generic runner and its wrappers (`$BATMAN_HOME/bin`, default `~/code/batman/bin`), from the directory of the package under test, with the arguments you would give the tool (files, a name filter, your own worker argument): `safe-jest` for jest, `safe-vitest` for vitest, and `safe-run -- <command...>` for any other heavy command (a build, `tsc`, a linter, another test runner). They share one machine-wide lock so heavy runs take turns, and they cap the memory of each run; the wrappers also cap the workers and add or drop the tool's own flags (`--ci` for jest, never watch mode for either). Never leave a run in watch mode. Exit 75 means it waited too long for its turn; exit 137, 143 or 134 means the run was probably killed for memory (retry with fewer workers, e.g. `--maxWorkers=1` for jest or `SAFE_VITEST_WORKERS=1` for vitest). None of these is a failing test.
 
 ## Rules of the loop
 
