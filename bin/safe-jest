@@ -7,16 +7,15 @@
 # runner, adds --ci and a worker cap, and drops the watch flags.
 #
 # Environment (defaults in brackets):
-#   SAFE_JEST_WORKERS (SAFE_RUN_WORKERS, else 2)  SAFE_JEST_MEMORY_MAX (3G)  SAFE_JEST_WAIT_SECONDS (900)
+#   SAFE_JEST_WORKERS (2)  SAFE_JEST_MEMORY_MAX (3G)  SAFE_JEST_WAIT_SECONDS (900)
 #   SAFE_JEST_SYSTEMD_RUN (systemd-run)
 #   SAFE_JEST_LOCK_FILE (the shared safe-run lock, /tmp/safe-run.lock; set it to use a lock of its own)
 #   SAFE_JEST_CMD (yarn jest | pnpm exec jest | npx --no-install jest, by lock file)
-# The SAFE_JEST_* names win over the matching SAFE_RUN_* names.
+# The SAFE_JEST_* names win over the matching SAFE_RUN_* names; SAFE_RUN_WORKERS is not read, it is set from SAFE_JEST_WORKERS.
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$HERE/safe-wrapper.sh"
-workers="${SAFE_JEST_WORKERS:-${SAFE_RUN_WORKERS:-2}}"
-choose_runner jest
+workers="${SAFE_JEST_WORKERS:-2}"
 
 rest=(); own_workers=0
 for a in "$@"; do
@@ -35,4 +34,4 @@ export SAFE_RUN_MEMORY_MAX="${SAFE_JEST_MEMORY_MAX:-${SAFE_RUN_MEMORY_MAX:-}}"
 export SAFE_RUN_WAIT_SECONDS="${SAFE_JEST_WAIT_SECONDS:-${SAFE_RUN_WAIT_SECONDS:-}}"
 export SAFE_RUN_LOCK_FILE="${SAFE_JEST_LOCK_FILE:-${SAFE_RUN_LOCK_FILE:-}}"
 export SAFE_RUN_SYSTEMD_RUN="${SAFE_JEST_SYSTEMD_RUN:-${SAFE_RUN_SYSTEMD_RUN:-}}"
-hand_off jest "$workers" "Retry with --maxWorkers=1." "${args[@]}"
+run_tool jest "$workers" "Retry with --maxWorkers=1." "${args[@]}"

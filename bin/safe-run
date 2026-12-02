@@ -13,12 +13,14 @@
 #   worker limits (VITEST_MAX_THREADS, VITEST_MAX_FORKS, VITEST_MIN_THREADS and VITEST_MIN_FORKS for vitest 0.32 to 3,
 #   VITEST_MAX_WORKERS for vitest 4). The heap limit is per Node process, so it lets a single Node process fail with its own
 #   error before the system kills it; with several processes (workers) the memory limit can still be hit first.
-# - The command does not inherit the lock: a process it leaves running after the run ends does not keep other runs waiting.
+# - The command does not inherit the lock, so a process it leaves running after the run ends does not keep other runs
+#   waiting; safe-run holds the lock itself until the command has ended. It passes TERM and HUP on to the command (and INT as
+#   TERM) and exits only after the command has. SIGKILL of safe-run itself frees the lock; nothing can catch that.
 #
 # Environment (defaults in brackets):
 #   SAFE_RUN_MEMORY_MAX (3G)  SAFE_RUN_WAIT_SECONDS (900)  SAFE_RUN_LOCK_FILE (/tmp/safe-run.lock)  SAFE_RUN_WORKERS (2)
 #   SAFE_RUN_SYSTEMD_RUN (systemd-run)
-# Set by the safe-* wrappers for their own wording: SAFE_RUN_LABEL (safe-run), SAFE_RUN_KIND (none, e.g. "test"),
+# Set by the safe-* wrappers for their own wording: SAFE_RUN_LABEL (safe-run), SAFE_RUN_KIND (none),
 #   SAFE_RUN_RETRY_HINT (what to retry with after a memory kill).
 
 memory_max="${SAFE_RUN_MEMORY_MAX:-3G}"
@@ -71,22 +73,42 @@ export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$workers}"
 export VITEST_MIN_THREADS="${VITEST_MIN_THREADS:-1}" VITEST_MIN_FORKS="${VITEST_MIN_FORKS:-1}"
 
 # OOMPolicy=kill: by default the scope only stops the command (SIGTERM, exit 143) when the OOM killer takes one of its children.
-limit=(--user --scope --quiet --collect -p "MemoryMax=$memory_max" -p MemorySwapMax=0 -p OOMPolicy=kill)
+limit=(--user --scope --quiet --collect -p "MemoryMax=$memory_max" -p MemorySwapMax=0)
+oom_policy=(-p OOMPolicy=kill)
 if ! command -v "$systemd_run" > /dev/null 2>&1; then
   say "memory limit not applied: $systemd_run not found; running without it"
   runner=()
-elif probe="$("$systemd_run" "${limit[@]}" true 2>&1)"; then
+elif probe="$("$systemd_run" "${limit[@]}" "${oom_policy[@]}" true 2>&1)"; then
+  runner=("$systemd_run" "${limit[@]}" "${oom_policy[@]}")
+elif "$systemd_run" "${limit[@]}" true > /dev/null 2>&1; then
+  say "OOMPolicy=kill not supported by this systemd (needs 253 or newer); memory limit applied without it, so a memory kill may end as exit 143"
   runner=("$systemd_run" "${limit[@]}")
 else
   say "memory limit not applied: $systemd_run --user is not usable (${probe//$'\n'/ }); running without it"
   runner=()
 fi
 
-"${runner[@]}" "$@" 9>&-
-status=$?
-case "$status" in
-  137) say "the run was killed (exit 137), most likely for going over the $memory_max memory limit; this is not a $failure. $retry_hint" ;;
-  143) say "the run was stopped (exit 143), probably after the $memory_max memory limit killed one of its processes; this is not a $failure. $retry_hint" ;;
-  134) say "the run aborted (exit 134), probably because Node ran out of heap memory inside the $memory_max memory limit; this is not a $failure. $retry_hint" ;;
-esac
+# In the background so safe-run can catch a signal and stay alive, holding the lock, until the command has ended. Bash starts a
+# background command with INT ignored, so INT is passed on as TERM. The caller's stdin is kept explicitly.
+child="" sig=""
+forward() { sig="$1"; [ -n "$child" ] && kill -s "$1" "$child" 2> /dev/null; }
+trap 'forward TERM' TERM INT
+trap 'forward HUP' HUP
+"${runner[@]}" "$@" 9>&- <&0 &
+child=$!
+[ -n "$sig" ] && kill -s "$sig" "$child" 2> /dev/null
+while :; do
+  wait "$child"; status=$?
+  kill -0 "$child" 2> /dev/null || break
+done
+trap - TERM INT HUP
+if [ -n "$sig" ]; then
+  say "received a stop signal; stopped the command and exiting with its status ($status)"
+else
+  case "$status" in
+    137) say "the run was killed (exit 137), most likely for going over the $memory_max memory limit; this is not a $failure. $retry_hint" ;;
+    143) say "the run was stopped (exit 143), probably after the $memory_max memory limit killed one of its processes; this is not a $failure. $retry_hint" ;;
+    134) say "the run aborted (exit 134), probably because Node ran out of heap memory inside the $memory_max memory limit; this is not a $failure. $retry_hint" ;;
+  esac
+fi
 exit "$status"

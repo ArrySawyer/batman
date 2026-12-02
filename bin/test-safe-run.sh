@@ -18,8 +18,7 @@ fail() { FAIL=$((FAIL + 1)); echo "FAIL  $1"; [ -n "${2:-}" ] && echo "      $2"
 check() { if [ "$2" -eq 0 ]; then ok "$1"; else fail "$1" "${3:-}"; fi; }
 
 mkdir -p "$WORK/bin" "$WORK/proj"
-# Stub command: records its arguments (one per line), the environment the tool cares about, and whether it ran inside the
-# stub scope, then behaves as told.
+# Stub command: records its arguments, the environment the tool cares about and whether it ran in the stub scope, then acts.
 cat > "$WORK/bin/cmd-stub" <<'STUB'
 #!/usr/bin/env bash
 echo "start ${STUB_LABEL:-run}" >> "$STUB_LOG"
@@ -28,7 +27,10 @@ env | grep -E '^(NODE_OPTIONS|MALLOC_ARENA_MAX|VITEST_[A-Z_]*)=' | sort > "$STUB
 echo "scope=${STUB_IN_SCOPE:-no}" >> "$STUB_LOG"
 [ -n "${STUB_FD9:-}" ] && { echo "own=$(readlink "/proc/$$/fd/9")"; echo "parent=$(readlink "/proc/$PPID/fd/9")"; } > "$STUB_FD9"
 [ -n "${STUB_BG:-}" ] && { setsid sleep "$STUB_BG" > /dev/null 2>&1 & echo $! > "$STUB_BG_PID"; }
-[ -n "${STUB_SLEEP:-}" ] && sleep "$STUB_SLEEP"
+if [ -n "${STUB_TRAP:-}" ]; then
+  for s in TERM HUP INT; do trap "echo 'got $s' >> \"\$STUB_LOG\"; sleep 1; echo 'end ${STUB_LABEL:-run}' >> \"\$STUB_LOG\"; exit 42" "$s"; done
+fi
+[ -n "${STUB_SLEEP:-}" ] && { sleep "$STUB_SLEEP" & wait $!; }
 [ -n "${STUB_KILL:-}" ] && kill -9 $$
 echo "end ${STUB_LABEL:-run}" >> "$STUB_LOG"
 exit "${STUB_EXIT:-0}"
@@ -123,6 +125,40 @@ reset; SAFE_RUN_WAIT_SECONDS=1 run
 [ "$(rc)" = 0 ]; check "a run starts while a process left running by the previous run is still alive" $? "rc=$(rc) $(cat "$WORK/err")"
 kill "$(cat "$WORK/bg.pid")" 2> /dev/null
 
+# 4b. stdin reaches the command, and a signal sent to safe-run is passed on while the lock stays held until the command ends
+printf 'hello\n' | (cd "$WORK/proj" && "$SAFE_RUN" -- cat) > "$WORK/out" 2> "$WORK/err"
+[ "$(cat "$WORK/out")" = hello ]; check "stdin is passed to the command" $? "$(cat "$WORK/out") $(cat "$WORK/err")"
+printf 'from file\n' > "$WORK/in"; (cd "$WORK/proj" && "$SAFE_RUN" -- cat) < "$WORK/in" > "$WORK/out" 2> "$WORK/err"
+[ "$(cat "$WORK/out")" = "from file" ]; check "stdin from a file reaches the command" $? "$(cat "$WORK/out")"
+# A background job starts with INT ignored, and only a program can undo that.
+DEFAULT_INT='import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execv(sys.argv[1], sys.argv[1:])'
+# signalled <signal> <expected received>: kill safe-run while its command (which takes a second to stop) runs and another run waits.
+signalled() {
+  local pid pid2 alive rc1 rc2 undo_ign=()
+  command -v python3 > /dev/null && undo_ign=(python3 -c "$DEFAULT_INT")
+  reset
+  (cd "$WORK/proj" && STUB_LABEL=first STUB_SLEEP=20 STUB_TRAP=1 exec "${undo_ign[@]}" "$SAFE_RUN" -- "$WORK/bin/cmd-stub") > /dev/null 2> "$WORK/err1" &
+  pid=$!
+  wait_started first
+  (cd "$WORK/proj" && STUB_LABEL=second exec "$SAFE_RUN" -- "$WORK/bin/cmd-stub") > /dev/null 2> "$WORK/err2" &
+  pid2=$!
+  for _ in $(seq 100); do grep -qi waiting "$WORK/err2" && break; sleep 0.1; done
+  kill -s "$1" "$pid"; sleep 0.4
+  kill -0 "$pid" 2> /dev/null && alive=yes || alive=no
+  SIGNAL_INFO="alive=$alive during=$(grep -c 'start second' "$STUB_LOG")"
+  wait "$pid"; rc1=$?; wait "$pid2"; rc2=$?
+  SIGNAL_INFO="$SIGNAL_INFO rc1=$rc1 rc2=$rc2 $(tr '\n' ',' < "$STUB_LOG") $(cat "$WORK/err1")"
+  [ "$alive" = yes ] && [ "$rc1" = 42 ] && [ "$rc2" = 0 ] \
+    && [ "$(grep -v -e '^scope=' "$STUB_LOG" | tr '\n' ',')" = "start first,got $2,end first,start second,end second," ]
+}
+signalled TERM TERM; check "TERM to safe-run reaches the command; safe-run and the lock stay until it ends, the next run waits, the status is kept" $? "$SIGNAL_INFO"
+! grep -qi 'memory' "$WORK/err1"; check "a run stopped by a signal does not get the memory-kill message" $? "$(cat "$WORK/err1")"
+signalled HUP HUP; check "HUP to safe-run reaches the command and the lock is kept the same way" $? "$SIGNAL_INFO"
+if command -v python3 > /dev/null; then signalled INT TERM; check "INT to safe-run reaches the command as TERM (a background command starts with INT ignored)" $? "$SIGNAL_INFO"; else echo "INT forwarding check not run: python3 is needed to start safe-run with INT enabled"; fi
+reset; (cd "$WORK/proj" && STUB_SLEEP=20 exec "$SAFE_RUN" -- "$WORK/bin/cmd-stub") > /dev/null 2>&1 &
+pid=$!; wait_started run; kill -s TERM "$pid"; wait "$pid"; r=$?
+[ "$r" = 143 ]; check "a command that dies of the forwarded TERM gives exit 143 (128 plus the signal)" $? "rc=$r"
+
 # 5. the default lock is not tied to jest, and is the one every wrapper uses
 reset; STUB_FD9="$WORK/fd9" SAFE_RUN_LOCK_FILE= SAFE_RUN_WAIT_SECONDS=1 run
 if [ "$(rc)" = 75 ]; then echo "default lock file check not run: another run holds the machine-wide lock right now"
@@ -156,6 +192,13 @@ reset; SAFE_RUN_SYSTEMD_RUN="$WORK/bin/no-such-command" run a
 printf '#!/usr/bin/env bash\necho "probe broke" >&2\nexit 1\n' > "$WORK/bin/sysd-broken"; chmod +x "$WORK/bin/sysd-broken"
 reset; SAFE_RUN_SYSTEMD_RUN="$WORK/bin/sysd-broken" run a
 [ "$(rc)" = 0 ] && [ "$(wc -l < "$WORK/err")" = 1 ] && grep -q 'probe broke' "$WORK/err"; check "a failing systemd-run probe still runs, with one line giving the reason" $? "$(cat "$WORK/err")"
+
+printf '#!/usr/bin/env bash\ncase "$*" in *OOMPolicy*) echo "Unknown assignment OOMPolicy" >&2; exit 1 ;; esac\nexec "%s/sysd-stub" "$@"\n' "$WORK/bin" > "$WORK/bin/sysd-old"; chmod +x "$WORK/bin/sysd-old"
+reset; SAFE_RUN_SYSTEMD_RUN="$WORK/bin/sysd-old" run a
+last="$(tail -n 1 "$SYSD_LOG")"
+[ "$(rc)" = 0 ] && grep -q '^scope=yes' "$STUB_LOG" && [[ "$last" == *MemoryMax=3G* && "$last" == *MemorySwapMax=0* && "$last" != *OOMPolicy* ]]
+check "a systemd without OOMPolicy still gets the memory limit and no swap, only without OOMPolicy" $? "rc=$(rc) $(cat "$SYSD_LOG")"
+[ "$(wc -l < "$WORK/err")" = 1 ] && grep -q 'OOMPolicy' "$WORK/err" && ! grep -qi 'not applied: ' "$WORK/err"; check "that case gets one stderr line naming OOMPolicy" $? "$(cat "$WORK/err")"
 
 # 8. vitest run, never watch, no --ci, workers by installed version
 reset; SAFE_VITEST_VERSION=2.1.9 vitest src/a.test.ts -t "some name"
@@ -231,15 +274,10 @@ queues() {
 queues jest vitest; check "a vitest run waits for a jest run on the shared lock" $? "$QUEUE_INFO"
 queues vitest jest; check "a jest run waits for a vitest run on the shared lock" $? "$QUEUE_INFO"
 queues vitest build; check "a plain safe-run command waits for a vitest run on the shared lock" $? "$QUEUE_INFO"
-reset; SAFE_JEST_WORKERS=3 in_proj "$SAFE_JEST" a.test.ts
-has_arg --maxWorkers=3 && has_env VITEST_MAX_WORKERS=3 && has_env VITEST_MAX_THREADS=3; check "SAFE_JEST_WORKERS sets safe-jest's worker flag and the shared worker limits alike" $? "$(cat "$STUB_ARGS") $(cat "$STUB_ENV")"
-reset; SAFE_RUN_WORKERS=3 in_proj "$SAFE_JEST" a.test.ts
-has_arg --maxWorkers=3; check "safe-jest follows SAFE_RUN_WORKERS when SAFE_JEST_WORKERS is not set, as safe-vitest does" $? "$(cat "$STUB_ARGS")"
 reset; STUB_KILL=1 vitest a.test.ts
 [ "$(rc)" = 137 ] && grep -qi 'memory' "$WORK/err" && grep -q 'safe-vitest' "$WORK/err"; check "a killed vitest run keeps 137 and the message names safe-vitest" $? "rc=$(rc) $(cat "$WORK/err")"
 
-# 11. real vitest, one tiny test file per installed version (never a project's own tests). A throwaway directory gets the
-# package's node_modules by symlink, a one-line test, and runs through safe-vitest with the stub scope and a throwaway lock.
+# 11. real vitest: one tiny test file per installed version, in a throwaway directory with the package's node_modules linked
 declare -A REAL_PKG
 if [ -n "${REAL_VITEST_ROOT:-}" ]; then
   for pkg in "$REAL_VITEST_ROOT"/packages/*/* "$REAL_VITEST_ROOT"/packages/*/*/*; do

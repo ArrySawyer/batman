@@ -18,7 +18,6 @@
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 . "$HERE/safe-wrapper.sh"
 workers="${SAFE_RUN_WORKERS:-2}"
-choose_runner vitest
 
 version="${SAFE_VITEST_VERSION:-$(node -p "require('vitest/package.json').version" 2> /dev/null)}"
 major="${version%%.*}"
@@ -44,4 +43,4 @@ if [ "$own_workers" -eq 0 ]; then
 fi
 args+=("${rest[@]}")
 
-hand_off vitest "$workers" "Retry with SAFE_RUN_WORKERS=1, or run fewer test files." "${args[@]}"
+run_tool vitest "$workers" "Retry with SAFE_RUN_WORKERS=1, or run fewer test files." "${args[@]}"
