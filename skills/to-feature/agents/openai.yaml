@@ -1,0 +1,5 @@
+interface:
+  display_name: "To Feature"
+  short_description: "Turn a grilled plan into a spec, tickets and a dev loop run"
+policy:
+  allow_implicit_invocation: false

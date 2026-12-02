@@ -1,0 +1,5 @@
+interface:
+  display_name: "Writing for Agents"
+  short_description: "Write skills, AGENTS.md and docs that agents follow reliably"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Setup Agent Workflow"
+  short_description: "Choose the project's ticket tracker and write its agent docs"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,48 @@
+{
+  "prs": [
+    "owner/repo#1"
+  ],
+  "agentAccounts": [
+    "your-github-login"
+  ],
+  "agentMarker": "🤖 dev-loop",
+  "ignoreAuthors": [
+    "linear-code",
+    "github-actions",
+    "copilot",
+    "coderabbitai",
+    "dependabot",
+    "renovate",
+    "codecov",
+    "vercel",
+    "copilot-pull-request-reviewer",
+    "github-advanced-security",
+    "linear",
+    "sonarqubecloud",
+    "sonarcloud",
+    "snyk-bot",
+    "semgrep"
+  ],
+  "ignoreMergeableFlips": [
+    [
+      "dirty",
+      "unknown"
+    ],
+    [
+      "clean",
+      "unknown"
+    ],
+    [
+      "unstable",
+      "unknown"
+    ],
+    [
+      "blocked",
+      "unknown"
+    ],
+    [
+      "behind",
+      "unknown"
+    ]
+  ]
+}
