@@ -81,6 +81,19 @@ describe('Waits for', () => {
     assert.deepEqual(waitsFor(value), { value, pr: 'acme/some-repo.js#128' });
   });
 
+  test('owner and repo are lower-cased, so the short and URL forms of one PR give the same pr', () => {
+    assert.equal(waitsFor('Acme/Lib#12').pr, 'acme/lib#12');
+    assert.equal(waitsFor('https://github.com/Acme/Lib/pull/12').pr, 'acme/lib#12');
+    assert.equal(waitsFor('Acme/Lib#12').value, 'Acme/Lib#12');
+  });
+
+  test('a repo name ending in .git is malformed', () => {
+    for (const value of ['acme/lib.git#12', 'acme/Lib.GIT#12', 'https://github.com/acme/lib.git/pull/12']) {
+      assert.deepEqual(waitsFor(value), { value, pr: null }, value);
+    }
+    assert.equal(waitsFor('acme/lib.github#12').pr, 'acme/lib.github#12');
+  });
+
   test('a missing line is null, and a ticket without it parses as before', () => {
     assert.equal(parseTicket(ticket({ branch: 'f/02' }), 'pr.md', 'pr').waitsFor, null);
     assert.equal(parseTicket(ticket({ branch: 'f/02', extra: 'Waits for:\n' }), 'pr.md', 'pr').waitsFor, null);

@@ -1672,8 +1672,8 @@ describe('a draft ticket that waits for another PR', () => {
     assert.match(d.problems[0].reason, /owner\/repo#N/);
   });
 
-  test('the URL form is decided like owner/repo#N, with the PR named in the short form', () => {
-    const url = 'https://github.com/acme/lib/pull/12';
+  test('a hand-built snapshot may give the URL in pr (local snapshot never does): decided like owner/repo#N, named in the short form', () => {
+    const url = 'https://github.com/Acme/Lib/pull/12';
     const urlWaits = (state) => snap({ ticket: { status: 'draft' }, waitsFor: { value: url, pr: url, state } });
     assert.equal(next(urlWaits('open')).waitsFor, 'acme/lib#12');
     assert.equal(next(urlWaits('merged')).setStatus, 'ready');
@@ -1682,7 +1682,7 @@ describe('a draft ticket that waits for another PR', () => {
 
   test('a malformed URL is a problem naming the ticket and the line as written', () => {
     const value = 'https://github.com/acme/lib/issues/12';
-    const d = next(snap({ ticket: { status: 'draft' }, waitsFor: { value, pr: value, state: 'open' } }));
+    const d = next(snap({ ticket: { status: 'draft' }, waitsFor: { value, pr: null, state: null } }));
     assert.equal(d.setStatus, null);
     assert.equal(d.waitsFor, undefined);
     assert.equal(d.problems[0].line, `Waits for: ${value}`);

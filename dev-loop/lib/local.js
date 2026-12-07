@@ -55,8 +55,7 @@ export function parseTicket(text, where, kind = 'build') {
   };
 }
 
-// `Waits for: owner/repo#N` or the PR's URL. `pr` is always the `owner/repo#N` form; a malformed value is kept as
-// written with no `pr`, so the engine can report it by line.
+// A malformed value is kept as written with no `pr`, so the engine can report it by line.
 function waitsFor(value) {
   if (!value) return null;
   return { value, pr: parsePrRef(value) };

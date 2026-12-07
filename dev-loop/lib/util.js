@@ -18,11 +18,13 @@ export function str(value) {
 const PR_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/;
 
-// `owner/repo#N` or a plain `https://github.com/owner/repo/pull/N` URL, both as `owner/repo#N`; null for anything else.
+// `owner/repo#N` or a plain `https://github.com/owner/repo/pull/N` URL, both as lower-case `owner/repo#N` (GitHub names
+// are case-insensitive); null for anything else, including a repo name ending in `.git`.
 export function parsePrRef(value) {
   if (typeof value !== 'string') return null;
   const m = PR_REF.exec(value) ?? PR_URL.exec(value);
-  return m ? `${m[1]}/${m[2]}#${m[3]}` : null;
+  if (!m || m[2].toLowerCase().endsWith('.git')) return null;
+  return `${m[1]}/${m[2]}#${m[3]}`.toLowerCase();
 }
 
 export function seconds(ms) {

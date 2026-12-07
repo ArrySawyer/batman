@@ -35,7 +35,7 @@ At `plan.done`: Feedback for handed-off PRs, the final message ([messages.md](me
 - `build`, `review`, `fix`, `update_base`: start a sub-agent with its brief ([briefs.md](briefs.md)); `recreateWorktree` first.
 - `built`, `handoff`: `removeWorktree` or `keepWorktree` ([worktrees.md](worktrees.md)); `handoff` also marks the PR ready, refreshes the status comment and sends the PR-ready message.
 - `needs_human`: when `askHuman`, send the question ([messages.md](messages.md)); otherwise it is already with them.
-- `retarget`: a person changes the PR's base. `rerun_ci`: re-run failed jobs once. `skip`, `wait`, `problems`: nothing.
+- `retarget`: a person changes the PR's base. `rerun_ci`: re-run failed jobs once. `skip`, `wait`: nothing. `problems`: nothing, bar a bad `Waits for:` line (said once, [decisions.md](decisions.md)).
 
 ### Hard rules
 
