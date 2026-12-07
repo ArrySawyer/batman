@@ -12,7 +12,8 @@
 # A caller's own maximum (--maxWorkers or --poolOptions.*.max*, in either spelling) wins: no maximum is added, and safe-run
 # exports no VITEST_MAX_* variable either (vitest applies them over the command line and the config). The same holds for
 # the caller's own minimum (--minWorkers, --poolOptions.*.min*) and the minimum of 1. Vitest 0.x has no such flags: set
-# VITEST_MAX_THREADS or the config there, and the variable you set is kept. Other arguments (--poolOptions.*.isolate, --fileParallelism, --threads ...) do not limit workers, so the cap stays.
+# VITEST_MAX_THREADS there, and the variable you set is kept. Other arguments (--poolOptions.*.isolate, --fileParallelism,
+# --threads ...) do not limit workers, so the cap stays.
 #
 # Environment (defaults in brackets): the SAFE_RUN_* settings of safe-run (SAFE_RUN_WORKERS is N above), and
 #   SAFE_VITEST_CMD (yarn vitest | pnpm exec vitest | npx --no-install vitest, by lock file)
