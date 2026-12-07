@@ -1,4 +1,5 @@
 import { InputError, OVERRIDES } from './constants.js';
+import { parseRef } from './watch/settings.js';
 
 const MIN_SHA = 7;
 const WORKTREE_PATH = /^\/(?:[^/]+\/)*\.wt\/(?!\.\.?$)[^/]+$/;
@@ -18,13 +19,18 @@ export function str(value) {
 const PR_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/;
 
-// `owner/repo#N` or a plain `https://github.com/owner/repo/pull/N` URL, both as lower-case `owner/repo#N` (GitHub names
-// are case-insensitive); null for anything else, including a repo name ending in `.git`.
+// Lower-cased (GitHub names are case-insensitive); the watcher's parseRef gates it, so the engine takes only refs the watcher takes.
 export function parsePrRef(value) {
   if (typeof value !== 'string') return null;
   const m = PR_REF.exec(value) ?? PR_URL.exec(value);
   if (!m || m[2].toLowerCase().endsWith('.git')) return null;
-  return `${m[1]}/${m[2]}#${m[3]}`.toLowerCase();
+  const ref = `${m[1]}/${m[2]}#${m[3]}`.toLowerCase();
+  try {
+    parseRef(ref);
+  } catch {
+    return null;
+  }
+  return ref;
 }
 
 export function seconds(ms) {

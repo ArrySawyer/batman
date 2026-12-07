@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { run } from '../lib/cli.js';
 import { applyDecisions, parseTicket, readFeature, trackerSnapshots } from '../lib/local.js';
 import { plan } from '../lib/plan.js';
+import { parseRef } from '../lib/watch/settings.js';
 import { H1, NOW, config } from './helpers.js';
 
 function ticket({ title = '01: Thing', status = 'ready', blockedBy = 'none', repo = 'svc', branch, extra = '', body = '## What to build\n\nIt.\n' } = {}) {
@@ -92,6 +93,15 @@ describe('Waits for', () => {
       assert.deepEqual(waitsFor(value), { value, pr: null }, value);
     }
     assert.equal(waitsFor('acme/lib.github#12').pr, 'acme/lib.github#12');
+  });
+
+  test('an owner the watcher rejects is malformed, and every ref read is one the watcher accepts', () => {
+    for (const value of ['../lib#1', './lib#1', '../lib/pull/1', 'https://github.com/../lib/pull/1', 'https://github.com/./lib/pull/1']) {
+      assert.deepEqual(waitsFor(value), { value, pr: null }, value);
+    }
+    for (const value of ['acme/lib#12', 'Acme/Lib#12', 'https://github.com/Acme/Some-Repo.js/pull/128', 'a.b/c_d#1']) {
+      assert.equal(parseRef(waitsFor(value).pr).key, waitsFor(value).pr, value);
+    }
   });
 
   test('a missing line is null, and a ticket without it parses as before', () => {

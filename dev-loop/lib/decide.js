@@ -878,7 +878,6 @@ function feedbackCap(s, m, config) {
   });
 }
 
-// A draft ticket with a `Waits for:` line is decided from the state of the PR it names, as the dispatcher read it.
 function waitsForPr(s, m) {
   const { value, pr, state } = s.waitsFor;
   const bad = (reason) => terminal('skip', reason, { problems: [{ ticket: s.ticket.id, line: `Waits for: ${value}`, reason }] });
