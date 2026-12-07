@@ -4,13 +4,13 @@ import { readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { InputError } from '../constants.js';
+import { parseRef } from '../util.js';
 import { DEFAULT_MARKER } from '../config.js';
 
 const ENGINE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // No watch.json ships: copy watch.example.json, set agentAccounts and the PR list, and pass it with --config.
 export const DEFAULT_WATCH_CONFIG = join(ENGINE_DIR, 'watch.json');
 export const EXAMPLE_WATCH_CONFIG = join(ENGINE_DIR, 'watch.example.json');
-const PR_REF = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d+)$/;
 export const MIN_INTERVAL_SEC = 60;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 // The Lima VM's name for its host: the gateway runs there, so plain http to it never leaves the VM-to-host link.
@@ -18,13 +18,7 @@ const LIMA_HOST = 'host.lima.internal';
 // An endpoint path from the era of one gateway URL: `/mcp` or `/mcp/<owner>`. It is dropped, the watcher adds its own.
 const ENDPOINT_PATH = /\/mcp(?:\/.*)?$/;
 
-export function parseRef(text) {
-  const m = PR_REF.exec(String(text).trim());
-  if (!m) throw new InputError(`"${text}" is not a PR reference like owner/repo#123`);
-  // The owner becomes a URL path segment, where "." and ".." would be resolved away.
-  if (/^\.+$/.test(m[1])) throw new InputError(`"${text}" has an invalid owner`);
-  return { owner: m[1], repo: m[2], number: Number(m[3]), key: `${m[1]}/${m[2]}#${Number(m[3])}` };
-}
+export { parseRef };
 
 function names(value, name, fallback) {
   const list = value ?? fallback;

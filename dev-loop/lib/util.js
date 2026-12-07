@@ -1,5 +1,4 @@
 import { InputError, OVERRIDES } from './constants.js';
-import { parseRef } from './watch/settings.js';
 
 const MIN_SHA = 7;
 const WORKTREE_PATH = /^\/(?:[^/]+\/)*\.wt\/(?!\.\.?$)[^/]+$/;
@@ -16,21 +15,30 @@ export function str(value) {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
-const PR_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
+const PR_REF = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#(\d+)$/;
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/;
 
-// Lower-cased (GitHub names are case-insensitive); the watcher's parseRef gates it, so the engine takes only refs the watcher takes.
-export function parsePrRef(value) {
-  if (typeof value !== 'string') return null;
-  const m = PR_REF.exec(value) ?? PR_URL.exec(value);
-  if (!m || m[2].toLowerCase().endsWith('.git')) return null;
-  const ref = `${m[1]}/${m[2]}#${m[3]}`.toLowerCase();
-  try {
-    parseRef(ref);
-  } catch {
-    return null;
-  }
+// Why `text` is not a PR reference, or null with the parts in `ref`. The owner becomes a URL path segment, where "." and ".." would be resolved away.
+function readRef(text) {
+  const m = PR_REF.exec(String(text).trim());
+  if (!m) return { problem: 'is not a PR reference like owner/repo#123' };
+  if (/^\.+$/.test(m[1])) return { problem: 'has an invalid owner' };
+  return { ref: { owner: m[1], repo: m[2], number: Number(m[3]), key: `${m[1]}/${m[2]}#${Number(m[3])}` } };
+}
+
+export function parseRef(text) {
+  const { ref, problem } = readRef(text);
+  if (problem) throw new InputError(`"${text}" ${problem}`);
   return ref;
+}
+
+// The watcher's key for the PR (GitHub names are case-insensitive, so lower-cased), or null when the watcher would not take it, so one PR has one form.
+export function parsePrRef(value) {
+  if (typeof value !== 'string' || value !== value.trim()) return null;
+  const url = PR_URL.exec(value);
+  const { ref } = readRef((url ? `${url[1]}/${url[2]}#${url[3]}` : value).toLowerCase());
+  if (!ref || ref.repo.endsWith('.git') || !Number.isSafeInteger(ref.number) || ref.number < 1) return null;
+  return ref.key;
 }
 
 export function seconds(ms) {

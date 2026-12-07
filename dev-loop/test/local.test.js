@@ -95,11 +95,20 @@ describe('Waits for', () => {
     assert.equal(waitsFor('acme/lib.github#12').pr, 'acme/lib.github#12');
   });
 
+  test('the number is normalised to the watcher\'s key, and 0 is malformed', () => {
+    assert.equal(waitsFor('acme/lib#012').pr, 'acme/lib#12');
+    assert.equal(waitsFor('https://github.com/acme/lib/pull/012').pr, 'acme/lib#12');
+    assert.equal(waitsFor('acme/lib#012').value, 'acme/lib#012');
+    for (const value of ['acme/lib#0', 'acme/lib#000', 'https://github.com/acme/lib/pull/0']) {
+      assert.deepEqual(waitsFor(value), { value, pr: null }, value);
+    }
+  });
+
   test('an owner the watcher rejects is malformed, and every ref read is one the watcher accepts', () => {
     for (const value of ['../lib#1', './lib#1', '../lib/pull/1', 'https://github.com/../lib/pull/1', 'https://github.com/./lib/pull/1']) {
       assert.deepEqual(waitsFor(value), { value, pr: null }, value);
     }
-    for (const value of ['acme/lib#12', 'Acme/Lib#12', 'https://github.com/Acme/Some-Repo.js/pull/128', 'a.b/c_d#1']) {
+    for (const value of ['acme/lib#12', 'Acme/Lib#12', 'https://github.com/Acme/Some-Repo.js/pull/128', 'a.b/c_d#1', 'acme/lib#012']) {
       assert.equal(parseRef(waitsFor(value).pr).key, waitsFor(value).pr, value);
     }
   });
