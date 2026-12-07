@@ -25,13 +25,9 @@ echo "start ${STUB_LABEL:-run}" >> "$STUB_LOG"
 printf '%s\n' "$@" > "$STUB_ARGS"
 env | grep -E '^(NODE_OPTIONS|MALLOC_ARENA_MAX|VITEST_[A-Z_]*)=' | sort > "$STUB_ENV"
 echo "scope=${STUB_IN_SCOPE:-no}" >> "$STUB_LOG"
-[ -n "${STUB_FD9:-}" ] && { echo "own=$(readlink "/proc/$$/fd/9")"; echo "parent=$(readlink "/proc/$PPID/fd/9")"; } > "$STUB_FD9"
+[ -n "${STUB_FD9:-}" ] && echo "own=$(readlink "/proc/$$/fd/9")" > "$STUB_FD9"
 [ -n "${STUB_BG:-}" ] && { setsid sleep "$STUB_BG" > /dev/null 2>&1 & echo $! > "$STUB_BG_PID"; }
-if [ -n "${STUB_TRAP:-}" ]; then
-  for s in TERM HUP INT; do trap "echo 'got $s' >> \"\$STUB_LOG\"; sleep 1; echo 'end ${STUB_LABEL:-run}' >> \"\$STUB_LOG\"; exit 42" "$s"; done
-fi
-[ -n "${STUB_TERM_EXIT:-}" ] && trap "exit $STUB_TERM_EXIT" TERM
-[ -n "${STUB_SLEEP:-}" ] && { sleep "$STUB_SLEEP" & wait $!; }
+[ -n "${STUB_SLEEP:-}" ] && sleep "$STUB_SLEEP"
 [ -n "${STUB_KILL:-}" ] && kill -9 $$
 echo "end ${STUB_LABEL:-run}" >> "$STUB_LOG"
 exit "${STUB_EXIT:-0}"
@@ -90,14 +86,14 @@ reset; STUB_EXIT=7 run
 reset; STUB_KILL=1 run
 [ "$(rc)" = 137 ] && grep -q 'exit 137' "$WORK/err" && grep -qi 'killed' "$WORK/err" && grep -qi 'memory' "$WORK/err" && grep -qi 'retry' "$WORK/err"
 check "a killed run keeps 137 and says it was a memory kill and what to retry with" $? "rc=$(rc) $(cat "$WORK/err")"
+reset; SAFE_RUN_WAIT_SECONDS=1 run
+[ "$(rc)" = 0 ]; check "the lock is free again after a killed run" $? "rc=$(rc) $(cat "$WORK/err")"
 reset; STUB_EXIT=143 run
 [ "$(rc)" = 143 ] && grep -q 'exit 143' "$WORK/err" && grep -qi 'memory' "$WORK/err" && grep -qi 'retry' "$WORK/err"
 check "exit 143 keeps its status and gets the memory message" $? "rc=$(rc) $(cat "$WORK/err")"
 reset; STUB_EXIT=134 run
 [ "$(rc)" = 134 ] && grep -q 'exit 134' "$WORK/err" && grep -qi 'heap\|memory' "$WORK/err" && grep -qi 'retry' "$WORK/err"
 check "exit 134 keeps its status and gets the out-of-heap message" $? "rc=$(rc) $(cat "$WORK/err")"
-reset; SAFE_RUN_WAIT_SECONDS=1 run
-[ "$(rc)" = 0 ]; check "the lock is free again after a killed run" $? "rc=$(rc) $(cat "$WORK/err")"
 
 # 3. two runs take turns, the wait is logged, the wait limit gives exit 75
 reset
@@ -119,64 +115,24 @@ grep -qi 'gave up' "$WORK/err2" && grep -q '1s' "$WORK/err2" && grep -qi 'nothin
 wait "$first"
 ! grep -q 'start second' "$STUB_LOG"; check "the run that gave up never started the command" $? "$(cat "$STUB_LOG")"
 
-# 4. the command does not inherit the lock, so a process it leaves running does not keep other runs waiting
-reset; STUB_FD9="$WORK/fd9" STUB_BG=5 STUB_BG_PID="$WORK/bg.pid" run
-[ "$(rc)" = 0 ] && grep -qx 'own=' "$WORK/fd9" && grep -q '^parent=.*lock' "$WORK/fd9"; check "the lock is held by safe-run and is not open in the command" $? "rc=$(rc) $(cat "$WORK/fd9" 2>/dev/null)"
-reset; SAFE_RUN_WAIT_SECONDS=1 run
-[ "$(rc)" = 0 ]; check "a run starts while a process left running by the previous run is still alive" $? "rc=$(rc) $(cat "$WORK/err")"
+# 4. a child that outlives the command keeps the lock until it exits; stdin reaches the command
+reset; STUB_BG=3 STUB_BG_PID="$WORK/bg.pid" run
+[ "$(rc)" = 0 ]; check "a command that leaves a child running exits with its own status" $? "rc=$(rc) $(cat "$WORK/err")"
+SAFE_RUN_WAIT_SECONDS=1 run
+[ "$(rc)" = 75 ]; check "the child still holds the lock after the command ended, so the next run gives up" $? "rc=$(rc) $(cat "$WORK/err")"
 kill "$(cat "$WORK/bg.pid")" 2> /dev/null
-
-# 4b. stdin reaches the command, and a signal sent to safe-run is passed on while the lock stays held until the command ends
+for _ in $(seq 50); do SAFE_RUN_WAIT_SECONDS=1 run; [ "$(rc)" = 0 ] && break; sleep 0.1; done
+[ "$(rc)" = 0 ]; check "the lock is free once the child has exited" $? "rc=$(rc) $(cat "$WORK/err")"
 printf 'hello\n' | (cd "$WORK/proj" && "$SAFE_RUN" -- cat) > "$WORK/out" 2> "$WORK/err"
 [ "$(cat "$WORK/out")" = hello ]; check "stdin is passed to the command" $? "$(cat "$WORK/out") $(cat "$WORK/err")"
 printf 'from file\n' > "$WORK/in"; (cd "$WORK/proj" && "$SAFE_RUN" -- cat) < "$WORK/in" > "$WORK/out" 2> "$WORK/err"
 [ "$(cat "$WORK/out")" = "from file" ]; check "stdin from a file reaches the command" $? "$(cat "$WORK/out")"
-# A background job starts with INT ignored, and only a program can undo that.
-DEFAULT_INT='import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execv(sys.argv[1], sys.argv[1:])'
-# signalled <signal> <expected received>: kill safe-run while its command (which takes a second to stop) runs and another run waits.
-signalled() {
-  local pid pid2 alive rc1 rc2 undo_ign=()
-  command -v python3 > /dev/null && undo_ign=(python3 -c "$DEFAULT_INT")
-  reset
-  (cd "$WORK/proj" && STUB_LABEL=first STUB_SLEEP=20 STUB_TRAP=1 exec "${undo_ign[@]}" "$SAFE_RUN" -- "$WORK/bin/cmd-stub") > /dev/null 2> "$WORK/err1" &
-  pid=$!
-  wait_started first
-  (cd "$WORK/proj" && STUB_LABEL=second exec "$SAFE_RUN" -- "$WORK/bin/cmd-stub") > /dev/null 2> "$WORK/err2" &
-  pid2=$!
-  for _ in $(seq 100); do grep -qi waiting "$WORK/err2" && break; sleep 0.1; done
-  kill -s "$1" "$pid"; sleep 0.4
-  kill -0 "$pid" 2> /dev/null && alive=yes || alive=no
-  SIGNAL_INFO="alive=$alive during=$(grep -c 'start second' "$STUB_LOG")"
-  wait "$pid"; rc1=$?; wait "$pid2"; rc2=$?
-  SIGNAL_INFO="$SIGNAL_INFO rc1=$rc1 rc2=$rc2 $(tr '\n' ',' < "$STUB_LOG") $(cat "$WORK/err1")"
-  [ "$alive" = yes ] && [ "$rc1" = 42 ] && [ "$rc2" = 0 ] \
-    && [ "$(grep -v -e '^scope=' "$STUB_LOG" | tr '\n' ',')" = "start first,got $2,end first,start second,end second," ]
-}
-signalled TERM TERM; check "TERM to safe-run reaches the command; safe-run and the lock stay until it ends, the next run waits, the status is kept" $? "$SIGNAL_INFO"
-! grep -qi 'memory' "$WORK/err1"; check "a run stopped by a signal does not get the memory-kill message" $? "$(cat "$WORK/err1")"
-signalled HUP HUP; check "HUP to safe-run reaches the command and the lock is kept the same way" $? "$SIGNAL_INFO"
-if command -v python3 > /dev/null; then signalled INT TERM; check "INT to safe-run reaches the command as TERM (a background command starts with INT ignored)" $? "$SIGNAL_INFO"; else echo "INT forwarding check not run: python3 is needed to start safe-run with INT enabled"; fi
-reset; (cd "$WORK/proj" && STUB_SLEEP=20 exec "$SAFE_RUN" -- "$WORK/bin/cmd-stub") > /dev/null 2>&1 &
-pid=$!; wait_started run; kill -s TERM "$pid"; wait "$pid"; r=$?
-[ "$r" = 143 ]; check "a command that dies of the forwarded TERM gives exit 143 (128 plus the signal)" $? "rc=$r"
-# term_exit <code>: the command exits with <code> the moment it gets the forwarded TERM, so safe-run's wait may be cut short
-# at the same time as the command ends; the command's own status must still come back (a status above 128 included).
-term_exit() {
-  local pid r
-  reset; (cd "$WORK/proj" && STUB_TERM_EXIT="$1" STUB_SLEEP=20 exec "$SAFE_RUN" -- "$WORK/bin/cmd-stub") > /dev/null 2> "$WORK/err" &
-  pid=$!; wait_started run; kill -s TERM "$pid"; wait "$pid"; r=$?
-  TERM_INFO="rc=$r $(cat "$WORK/err")"; [ "$r" = "$1" ]
-}
-for code in 3 130 143; do
-  bad=""; for _ in 1 2 3 4 5 6; do term_exit "$code" || bad="$TERM_INFO"; done
-  [ -z "$bad" ]; check "a command that exits $code on the forwarded TERM gives exit $code every time" $? "$bad"
-done
 
 # 5. the default lock is not tied to jest, and is the one every wrapper uses
 reset; STUB_FD9="$WORK/fd9" SAFE_RUN_LOCK_FILE= SAFE_RUN_WAIT_SECONDS=1 run
 if [ "$(rc)" = 75 ]; then echo "default lock file check not run: another run holds the machine-wide lock right now"
 else
-  [ "$(grep '^parent=' "$WORK/fd9")" = parent=/tmp/safe-run.lock ]; check "the default lock file is /tmp/safe-run.lock" $? "$(cat "$WORK/fd9" 2>/dev/null)"
+  [ "$(cat "$WORK/fd9")" = own=/tmp/safe-run.lock ]; check "the default lock file is /tmp/safe-run.lock" $? "$(cat "$WORK/fd9" 2>/dev/null)"
 fi
 
 # 6. defaults exported into the run only when the caller has not set them

@@ -13,9 +13,8 @@
 #   worker limits (VITEST_MAX_THREADS, VITEST_MAX_FORKS, VITEST_MIN_THREADS and VITEST_MIN_FORKS for vitest 0.32 to 3,
 #   VITEST_MAX_WORKERS for vitest 4). The heap limit is per Node process, so it lets a single Node process fail with its own
 #   error before the system kills it; with several processes (workers) the memory limit can still be hit first.
-# - The command does not inherit the lock, so a process it leaves running after the run ends does not keep other runs
-#   waiting; safe-run holds the lock itself until the command has ended. It passes TERM and HUP on to the command (and INT as
-#   TERM) and exits only after the command has. SIGKILL of safe-run itself frees the lock; nothing can catch that.
+# - The command inherits the lock, so children that outlive it keep it until they exit (flock -o/--close is not used on
+#   purpose).
 #
 # Environment (defaults in brackets):
 #   SAFE_RUN_MEMORY_MAX (3G)  SAFE_RUN_WAIT_SECONDS (900)  SAFE_RUN_LOCK_FILE (/tmp/safe-run.lock)  SAFE_RUN_WORKERS (2)
@@ -88,30 +87,11 @@ else
   runner=()
 fi
 
-# In the background so safe-run can catch a signal and stay alive, holding the lock, until the command has ended. Bash starts a
-# background command with INT ignored, so INT is passed on as TERM. <&0 because a background command would lose stdin.
-child="" sig="" nsig=0
-forward() { sig="$1"; nsig=$((nsig + 1)); [ -n "$child" ] && kill -s "$1" "$child" 2> /dev/null; }
-trap 'forward TERM' TERM INT
-trap 'forward HUP' HUP
-"${runner[@]}" "$@" 9>&- <&0 &
-child=$!
-[ -n "$sig" ] && kill -s "$sig" "$child" 2> /dev/null
-# A trapped signal makes wait return 128+n at once; wait again until it returns with no signal caught meanwhile (bash keeps
-# a reaped child's status, so a repeated wait gives the command's own status, even one above 128).
-while :; do
-  seen=$nsig
-  wait "$child"; status=$?
-  [ "$nsig" -ne "$seen" ] && [ "$status" -gt 128 ] || break
-done
-trap - TERM INT HUP
-if [ -n "$sig" ]; then
-  say "received a stop signal; stopped the command and exiting with its status ($status)"
-else
-  case "$status" in
-    137) say "the run was killed (exit 137), most likely for going over the $memory_max memory limit; this is not a $failure. $retry_hint" ;;
-    143) say "the run was stopped (exit 143), probably after the $memory_max memory limit killed one of its processes; this is not a $failure. $retry_hint" ;;
-    134) say "the run aborted (exit 134), probably because Node ran out of heap memory inside the $memory_max memory limit; this is not a $failure. $retry_hint" ;;
-  esac
-fi
+"${runner[@]}" "$@"
+status=$?
+case "$status" in
+  137) say "the run was killed (exit 137), most likely for going over the $memory_max memory limit; this is not a $failure. $retry_hint" ;;
+  143) say "the run was stopped (exit 143), probably after the $memory_max memory limit killed one of its processes; this is not a $failure. $retry_hint" ;;
+  134) say "the run aborted (exit 134), probably because Node ran out of heap memory inside the $memory_max memory limit; this is not a $failure. $retry_hint" ;;
+esac
 exit "$status"
