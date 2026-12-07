@@ -9,7 +9,8 @@
 #   vitest 1 to 3: --maxWorkers=N --minWorkers=1
 #   vitest 4:      --maxWorkers=N
 #   vitest 0.x or an unknown version: no worker flag; safe-run's VITEST_*_THREADS/FORKS/WORKERS variables apply.
-# A caller's own worker or pool argument wins.
+# A caller's own worker or pool argument wins: none of the above is added, and safe-run then exports no VITEST_* worker
+# variables either (vitest applies them over the command line and the config).
 #
 # Environment (defaults in brackets): the SAFE_RUN_* settings of safe-run (SAFE_RUN_WORKERS is N above), and
 #   SAFE_VITEST_CMD (yarn vitest | pnpm exec vitest | npx --no-install vitest, by lock file)
@@ -42,5 +43,6 @@ if [ "$own_workers" -eq 0 ]; then
   esac
 fi
 args+=("${rest[@]}")
+if [ "$own_workers" -eq 1 ]; then export SAFE_RUN_OWN_WORKERS=1; else unset SAFE_RUN_OWN_WORKERS; fi
 
 run_tool vitest "$workers" "Retry with SAFE_RUN_WORKERS=1, or run fewer test files." "${args[@]}"

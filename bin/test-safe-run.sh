@@ -25,7 +25,7 @@ echo "start ${STUB_LABEL:-run}" >> "$STUB_LOG"
 printf '%s\n' "$@" > "$STUB_ARGS"
 env | grep -E '^(NODE_OPTIONS|MALLOC_ARENA_MAX|VITEST_[A-Z_]*)=' | sort > "$STUB_ENV"
 echo "scope=${STUB_IN_SCOPE:-no}" >> "$STUB_LOG"
-[ -n "${STUB_FD9:-}" ] && echo "own=$(readlink "/proc/$$/fd/9")" > "$STUB_FD9"
+[ -n "${STUB_FD9:-}" ] && readlink "/proc/$$/fd/9" > "$STUB_FD9"
 [ -n "${STUB_BG:-}" ] && { setsid sleep "$STUB_BG" > /dev/null 2>&1 & echo $! > "$STUB_BG_PID"; }
 [ -n "${STUB_SLEEP:-}" ] && sleep "$STUB_SLEEP"
 [ -n "${STUB_KILL:-}" ] && kill -9 $$
@@ -115,7 +115,7 @@ grep -qi 'gave up' "$WORK/err2" && grep -q '1s' "$WORK/err2" && grep -qi 'nothin
 wait "$first"
 ! grep -q 'start second' "$STUB_LOG"; check "the run that gave up never started the command" $? "$(cat "$STUB_LOG")"
 
-# 4. a child that outlives the command keeps the lock until it exits; stdin reaches the command
+# 4. a child that outlives the command keeps the lock until it exits
 reset; STUB_BG=3 STUB_BG_PID="$WORK/bg.pid" run
 [ "$(rc)" = 0 ]; check "a command that leaves a child running exits with its own status" $? "rc=$(rc) $(cat "$WORK/err")"
 SAFE_RUN_WAIT_SECONDS=1 run
@@ -123,6 +123,8 @@ SAFE_RUN_WAIT_SECONDS=1 run
 kill "$(cat "$WORK/bg.pid")" 2> /dev/null
 for _ in $(seq 50); do SAFE_RUN_WAIT_SECONDS=1 run; [ "$(rc)" = 0 ] && break; sleep 0.1; done
 [ "$(rc)" = 0 ]; check "the lock is free once the child has exited" $? "rc=$(rc) $(cat "$WORK/err")"
+
+# 4b. stdin reaches the command
 printf 'hello\n' | (cd "$WORK/proj" && "$SAFE_RUN" -- cat) > "$WORK/out" 2> "$WORK/err"
 [ "$(cat "$WORK/out")" = hello ]; check "stdin is passed to the command" $? "$(cat "$WORK/out") $(cat "$WORK/err")"
 printf 'from file\n' > "$WORK/in"; (cd "$WORK/proj" && "$SAFE_RUN" -- cat) < "$WORK/in" > "$WORK/out" 2> "$WORK/err"
@@ -132,7 +134,7 @@ printf 'from file\n' > "$WORK/in"; (cd "$WORK/proj" && "$SAFE_RUN" -- cat) < "$W
 reset; STUB_FD9="$WORK/fd9" SAFE_RUN_LOCK_FILE= SAFE_RUN_WAIT_SECONDS=1 run
 if [ "$(rc)" = 75 ]; then echo "default lock file check not run: another run holds the machine-wide lock right now"
 else
-  [ "$(cat "$WORK/fd9")" = own=/tmp/safe-run.lock ]; check "the default lock file is /tmp/safe-run.lock" $? "$(cat "$WORK/fd9" 2>/dev/null)"
+  [ "$(cat "$WORK/fd9")" = /tmp/safe-run.lock ]; check "the default lock file is /tmp/safe-run.lock" $? "$(cat "$WORK/fd9" 2>/dev/null)"
 fi
 
 # 6. defaults exported into the run only when the caller has not set them
@@ -202,7 +204,14 @@ has_arg --maxWorkers=1 && has_arg --minWorkers=1; check "one worker is valid (mi
 for override in "--maxWorkers=3" "--maxWorkers 3" "--max-workers=3" "--minWorkers=1" "--poolOptions.threads.maxThreads=3" "--pool-options.forks.maxForks=3" "--no-file-parallelism" "--fileParallelism=false" "--single-thread"; do
   reset; SAFE_VITEST_VERSION=2.1.9 vitest a.test.ts $override
   no_arg --maxWorkers=2 && [ "$(grep -c -- 'Workers=' "$STUB_ARGS")" -le 1 ] && has_arg "${override%% *}"; check "caller's $override wins: no worker flags added" $? "$(cat "$STUB_ARGS")"
+  no_env VITEST_MAX_THREADS && no_env VITEST_MAX_FORKS && no_env VITEST_MAX_WORKERS && no_env VITEST_MIN_THREADS && no_env VITEST_MIN_FORKS; check "caller's $override wins: no vitest worker variables exported either" $? "$(cat "$STUB_ENV")"
 done
+reset; SAFE_RUN_OWN_WORKERS=1 SAFE_VITEST_VERSION=0.32.4 vitest a.test.ts
+has_env VITEST_MAX_THREADS=2 && has_env VITEST_MAX_WORKERS=2; check "safe-vitest sets the own-worker marker itself, so one inherited from the caller does not turn the defaults off" $? "$(cat "$STUB_ENV")"
+reset; SAFE_RUN_OWN_WORKERS=1 run
+no_env VITEST_MAX_THREADS && no_env VITEST_MAX_FORKS && no_env VITEST_MAX_WORKERS && no_env VITEST_MIN_THREADS && no_env VITEST_MIN_FORKS && has_env MALLOC_ARENA_MAX=2; check "safe-run with SAFE_RUN_OWN_WORKERS exports no vitest worker variables, but still the other defaults" $? "$(cat "$STUB_ENV")"
+reset; SAFE_RUN_OWN_WORKERS=1 VITEST_MAX_THREADS=5 run
+has_env VITEST_MAX_THREADS=5 && no_env VITEST_MAX_FORKS; check "a vitest worker variable the caller set is kept when SAFE_RUN_OWN_WORKERS is set" $? "$(cat "$STUB_ENV")"
 reset; SAFE_VITEST_VERSION=2.1.9 vitest -- a.test.ts
 [ "$(head -n 4 "$STUB_ARGS" | tr '\n' ' ')" = "run --maxWorkers=2 --minWorkers=1 -- " ] && [ "$(tail -n 1 "$STUB_ARGS")" = "a.test.ts" ]; check "our arguments come before the caller's --, so they are not taken as test filters" $? "$(cat "$STUB_ARGS")"
 

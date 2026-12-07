@@ -3,16 +3,17 @@
 # checks, linters or tests at once cannot exhaust RAM.
 # Usage: safe-run [--] <command> [args...]      (run it from the directory the command should run in)
 #
-# - Takes one machine-wide lock (flock) for the whole run; the OS drops it however the run ends. Other runs queue,
-#   up to the wait limit, then exit 75. Every safe-* script shares this lock by default.
+# - Takes one machine-wide lock (flock) for the whole run; the OS drops it once the run and anything it left running have
+#   ended. Other runs queue, up to the wait limit, then exit 75. Every safe-* script shares this lock by default.
 # - Runs the command unchanged (no arguments added) in a user-level systemd scope with a memory maximum and no swap, so a
 #   run over the limit is killed alone.
 # - The exit status is the command's. 137 (killed), 143 (stopped after a kill) and 134 (Node out of heap) are reported as
 #   probable memory kills.
 # - Exports, unless the caller set them: a Node heap limit of about 3/4 of the memory limit, MALLOC_ARENA_MAX=2, and vitest's
 #   worker limits (VITEST_MAX_THREADS, VITEST_MAX_FORKS, VITEST_MIN_THREADS and VITEST_MIN_FORKS for vitest 0.32 to 3,
-#   VITEST_MAX_WORKERS for vitest 4). The heap limit is per Node process, so it lets a single Node process fail with its own
-#   error before the system kills it; with several processes (workers) the memory limit can still be hit first.
+#   VITEST_MAX_WORKERS for vitest 4), except when SAFE_RUN_OWN_WORKERS is set (see below). The heap limit is per Node
+#   process, so it lets a single Node process fail with its own error before the system kills it; with several processes
+#   (workers) the memory limit can still be hit first.
 # - The command inherits the lock, so children that outlive it keep it until they exit (flock -o/--close is not used on
 #   purpose).
 #
@@ -21,6 +22,8 @@
 #   SAFE_RUN_SYSTEMD_RUN (systemd-run)
 # Set by the safe-* wrappers for their own wording: SAFE_RUN_LABEL (safe-run), SAFE_RUN_KIND (none),
 #   SAFE_RUN_RETRY_HINT (what to retry with after a memory kill).
+# Set by safe-vitest when the caller passed its own worker or pool argument: SAFE_RUN_OWN_WORKERS (any non-empty value);
+#   no vitest worker variables are exported then, because vitest applies them over the command line and the config.
 
 memory_max="${SAFE_RUN_MEMORY_MAX:-3G}"
 wait_seconds="${SAFE_RUN_WAIT_SECONDS:-900}"
@@ -67,9 +70,11 @@ case "${NODE_OPTIONS:-}" in
   *) [ -n "$heap_mb" ] && [ "$heap_mb" -gt 0 ] && export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=$heap_mb" ;;
 esac
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
-export VITEST_MAX_THREADS="${VITEST_MAX_THREADS:-$workers}" VITEST_MAX_FORKS="${VITEST_MAX_FORKS:-$workers}"
-export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$workers}"
-export VITEST_MIN_THREADS="${VITEST_MIN_THREADS:-1}" VITEST_MIN_FORKS="${VITEST_MIN_FORKS:-1}"
+if [ -z "${SAFE_RUN_OWN_WORKERS:-}" ]; then
+  export VITEST_MAX_THREADS="${VITEST_MAX_THREADS:-$workers}" VITEST_MAX_FORKS="${VITEST_MAX_FORKS:-$workers}"
+  export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$workers}"
+  export VITEST_MIN_THREADS="${VITEST_MIN_THREADS:-1}" VITEST_MIN_FORKS="${VITEST_MIN_FORKS:-1}"
+fi
 
 # OOMPolicy=kill: by default the scope only stops the command (SIGTERM, exit 143) when the OOM killer takes one of its children.
 limit=(--user --scope --quiet --collect -p "MemoryMax=$memory_max" -p MemorySwapMax=0)
