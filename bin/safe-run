@@ -11,7 +11,8 @@
 #   probable memory kills.
 # - Exports, unless the caller set them: a Node heap limit of about 3/4 of the memory limit, MALLOC_ARENA_MAX=2, and vitest's
 #   worker limits (VITEST_MAX_THREADS, VITEST_MAX_FORKS, VITEST_MIN_THREADS and VITEST_MIN_FORKS for vitest 0.32 to 3,
-#   VITEST_MAX_WORKERS for vitest 4), except when SAFE_RUN_OWN_WORKERS is set (see below). The heap limit is per Node
+#   VITEST_MAX_WORKERS for vitest 4), the maximums not when SAFE_RUN_OWN_MAX is set and the minimums not when
+#   SAFE_RUN_OWN_MIN is set (see below). The heap limit is per Node
 #   process, so it lets a single Node process fail with its own error before the system kills it; with several processes
 #   (workers) the memory limit can still be hit first.
 # - The command inherits the lock, so children that outlive it keep it until they exit (flock -o/--close is not used on
@@ -22,8 +23,9 @@
 #   SAFE_RUN_SYSTEMD_RUN (systemd-run)
 # Set by the safe-* wrappers for their own wording: SAFE_RUN_LABEL (safe-run), SAFE_RUN_KIND (none),
 #   SAFE_RUN_RETRY_HINT (what to retry with after a memory kill).
-# Set by safe-vitest when the caller passed its own worker or pool argument: SAFE_RUN_OWN_WORKERS (any non-empty value);
-#   no vitest worker variables are exported then, because vitest applies them over the command line and the config.
+# Set by safe-vitest when the caller passed its own maximum or minimum worker argument: SAFE_RUN_OWN_MAX, SAFE_RUN_OWN_MIN
+#   (any non-empty value); the matching vitest variables are not exported then, because vitest applies them over the
+#   command line and the config.
 
 memory_max="${SAFE_RUN_MEMORY_MAX:-3G}"
 wait_seconds="${SAFE_RUN_WAIT_SECONDS:-900}"
@@ -70,9 +72,11 @@ case "${NODE_OPTIONS:-}" in
   *) [ -n "$heap_mb" ] && [ "$heap_mb" -gt 0 ] && export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=$heap_mb" ;;
 esac
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
-if [ -z "${SAFE_RUN_OWN_WORKERS:-}" ]; then
+if [ -z "${SAFE_RUN_OWN_MAX:-}" ]; then
   export VITEST_MAX_THREADS="${VITEST_MAX_THREADS:-$workers}" VITEST_MAX_FORKS="${VITEST_MAX_FORKS:-$workers}"
   export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$workers}"
+fi
+if [ -z "${SAFE_RUN_OWN_MIN:-}" ]; then
   export VITEST_MIN_THREADS="${VITEST_MIN_THREADS:-1}" VITEST_MIN_FORKS="${VITEST_MIN_FORKS:-1}"
 fi
 

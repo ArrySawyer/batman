@@ -2,7 +2,8 @@
 # Tests for safe-run and safe-vitest. Everything happens in throwaway directories under $TMPDIR, with stub commands and a
 # stub for the memory-limiting command; the machine-wide lock file and the wait limit are overridden by environment variables.
 # The last section runs real vitest installs, only when REAL_VITEST_ROOT names a checkout whose packages have vitest
-# installed (node_modules/vitest at packages/*/* or packages/*/*/*); it says so when it does not run.
+# installed (node_modules/vitest at packages/*/* or packages/*/*/*) or a pnpm store directory (.pnpm, with vitest@*/node_modules/vitest);
+# it says so when it does not run.
 # Usage: bin/test-safe-run.sh      or      REAL_VITEST_ROOT=/path/to/checkout bin/test-safe-run.sh
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -201,17 +202,34 @@ reset; SAFE_RUN_WORKERS=4 SAFE_VITEST_VERSION=3.0.9 vitest a.test.ts
 has_arg --maxWorkers=4 && has_arg --minWorkers=1 && has_env VITEST_MAX_THREADS=4; check "SAFE_RUN_WORKERS changes the worker count (flags and environment)" $? "$(cat "$STUB_ARGS") $(cat "$STUB_ENV")"
 reset; SAFE_RUN_WORKERS=1 SAFE_VITEST_VERSION=3.0.9 vitest a.test.ts
 has_arg --maxWorkers=1 && has_arg --minWorkers=1; check "one worker is valid (minimum 1, maximum 1)" $? "$(cat "$STUB_ARGS")"
-for override in "--maxWorkers=3" "--maxWorkers 3" "--max-workers=3" "--minWorkers=1" "--poolOptions.threads.maxThreads=3" "--pool-options.forks.maxForks=3" "--no-file-parallelism" "--fileParallelism=false" "--single-thread"; do
+for override in "--maxWorkers=3" "--maxWorkers 3" "--max-workers=3" "--poolOptions.threads.maxThreads=3" "--pool-options.forks.maxForks=3"; do
   reset; SAFE_VITEST_VERSION=2.1.9 vitest a.test.ts $override
-  no_arg --maxWorkers=2 && [ "$(grep -c -- 'Workers=' "$STUB_ARGS")" -le 1 ] && has_arg "${override%% *}"; check "caller's $override wins: no worker flags added" $? "$(cat "$STUB_ARGS")"
-  no_env VITEST_MAX_THREADS && no_env VITEST_MAX_FORKS && no_env VITEST_MAX_WORKERS && no_env VITEST_MIN_THREADS && no_env VITEST_MIN_FORKS; check "caller's $override wins: no vitest worker variables exported either" $? "$(cat "$STUB_ENV")"
+  no_arg --maxWorkers=2 && has_arg "${override%% *}" && has_arg --minWorkers=1; check "caller's $override wins the maximum: no maximum flag, the minimum flag stays" $? "$(cat "$STUB_ARGS")"
+  no_env VITEST_MAX_THREADS && no_env VITEST_MAX_FORKS && no_env VITEST_MAX_WORKERS && has_env VITEST_MIN_THREADS=1 && has_env VITEST_MIN_FORKS=1; check "caller's $override: no maximum variables exported, the minimum variables are" $? "$(cat "$STUB_ENV")"
 done
-reset; SAFE_RUN_OWN_WORKERS=1 SAFE_VITEST_VERSION=0.32.4 vitest a.test.ts
-has_env VITEST_MAX_THREADS=2 && has_env VITEST_MAX_WORKERS=2; check "safe-vitest sets the own-worker marker itself, so one inherited from the caller does not turn the defaults off" $? "$(cat "$STUB_ENV")"
-reset; SAFE_RUN_OWN_WORKERS=1 run
-no_env VITEST_MAX_THREADS && no_env VITEST_MAX_FORKS && no_env VITEST_MAX_WORKERS && no_env VITEST_MIN_THREADS && no_env VITEST_MIN_FORKS && has_env MALLOC_ARENA_MAX=2; check "safe-run with SAFE_RUN_OWN_WORKERS exports no vitest worker variables, but still the other defaults" $? "$(cat "$STUB_ENV")"
-reset; SAFE_RUN_OWN_WORKERS=1 VITEST_MAX_THREADS=5 run
-has_env VITEST_MAX_THREADS=5 && no_env VITEST_MAX_FORKS; check "a vitest worker variable the caller set is kept when SAFE_RUN_OWN_WORKERS is set" $? "$(cat "$STUB_ENV")"
+for override in "--minWorkers=1" "--minWorkers 1" "--min-workers=1" "--poolOptions.threads.minThreads=1" "--pool-options.forks.minForks=1"; do
+  reset; SAFE_VITEST_VERSION=2.1.9 vitest a.test.ts $override
+  has_arg --maxWorkers=2 && has_arg "${override%% *}" && [ "$(grep -c -- 'inWorkers\|min-workers' "$STUB_ARGS")" -le 1 ]; check "caller's $override wins the minimum: the maximum flag stays, no minimum flag added" $? "$(cat "$STUB_ARGS")"
+  has_env VITEST_MAX_THREADS=2 && has_env VITEST_MAX_FORKS=2 && has_env VITEST_MAX_WORKERS=2 && no_env VITEST_MIN_THREADS && no_env VITEST_MIN_FORKS; check "caller's $override: the maximum variables are exported, no minimum variables" $? "$(cat "$STUB_ENV")"
+done
+reset; SAFE_VITEST_VERSION=2.1.9 vitest a.test.ts --maxWorkers=3 --minWorkers=2
+no_arg --maxWorkers=2 && no_arg --minWorkers=1; check "caller's own maximum and minimum: nothing added" $? "$(cat "$STUB_ARGS")"
+no_env VITEST_MAX_THREADS && no_env VITEST_MIN_THREADS && no_env VITEST_MAX_WORKERS; check "caller's own maximum and minimum: no worker variables exported" $? "$(cat "$STUB_ENV")"
+for other in "--poolOptions.threads.isolate=false" "--pool-options.forks.isolate=false" "--fileParallelism=true" "--no-file-parallelism" "--fileParallelism=false" "--threads" "--single-thread"; do
+  reset; SAFE_VITEST_VERSION=2.1.9 vitest a.test.ts $other
+  has_arg --maxWorkers=2 && has_arg --minWorkers=1 && has_arg "$other"; check "$other does not limit workers: the cap and the minimum are still added" $? "$(cat "$STUB_ARGS")"
+  has_env VITEST_MAX_THREADS=2 && has_env VITEST_MIN_THREADS=1; check "$other: the worker variables are still exported" $? "$(cat "$STUB_ENV")"
+done
+reset; SAFE_VITEST_VERSION=4.1.0 vitest a.test.ts --maxWorkers=3
+no_arg --maxWorkers=2 && no_env VITEST_MAX_WORKERS; check "vitest 4 with the caller's --maxWorkers: no maximum flag or variable added" $? "$(cat "$STUB_ARGS") $(cat "$STUB_ENV")"
+reset; SAFE_RUN_OWN_MAX=1 SAFE_RUN_OWN_MIN=1 SAFE_VITEST_VERSION=0.32.4 vitest a.test.ts
+has_env VITEST_MAX_THREADS=2 && has_env VITEST_MIN_THREADS=1; check "safe-vitest sets the markers itself, so ones inherited from the caller do not turn the defaults off" $? "$(cat "$STUB_ENV")"
+reset; SAFE_RUN_OWN_MAX=1 run
+no_env VITEST_MAX_THREADS && no_env VITEST_MAX_FORKS && no_env VITEST_MAX_WORKERS && has_env VITEST_MIN_THREADS=1 && has_env VITEST_MIN_FORKS=1 && has_env MALLOC_ARENA_MAX=2; check "safe-run with SAFE_RUN_OWN_MAX exports no maximum variables, but the minimums and the other defaults" $? "$(cat "$STUB_ENV")"
+reset; SAFE_RUN_OWN_MIN=1 run
+has_env VITEST_MAX_THREADS=2 && has_env VITEST_MAX_WORKERS=2 && no_env VITEST_MIN_THREADS && no_env VITEST_MIN_FORKS; check "safe-run with SAFE_RUN_OWN_MIN exports no minimum variables, but the maximums" $? "$(cat "$STUB_ENV")"
+reset; SAFE_RUN_OWN_MAX=1 VITEST_MAX_THREADS=5 run
+has_env VITEST_MAX_THREADS=5 && no_env VITEST_MAX_FORKS; check "a vitest maximum variable the caller set is kept when SAFE_RUN_OWN_MAX is set" $? "$(cat "$STUB_ENV")"
 reset; SAFE_VITEST_VERSION=2.1.9 vitest -- a.test.ts
 [ "$(head -n 4 "$STUB_ARGS" | tr '\n' ' ')" = "run --maxWorkers=2 --minWorkers=1 -- " ] && [ "$(tail -n 1 "$STUB_ARGS")" = "a.test.ts" ]; check "our arguments come before the caller's --, so they are not taken as test filters" $? "$(cat "$STUB_ARGS")"
 
@@ -258,7 +276,7 @@ reset; STUB_KILL=1 vitest a.test.ts
 # 11. real vitest: one tiny test file per installed version, in a throwaway directory with the package's node_modules linked
 declare -A REAL_PKG
 if [ -n "${REAL_VITEST_ROOT:-}" ]; then
-  for pkg in "$REAL_VITEST_ROOT"/packages/*/* "$REAL_VITEST_ROOT"/packages/*/*/*; do
+  for pkg in "$REAL_VITEST_ROOT"/packages/*/* "$REAL_VITEST_ROOT"/packages/*/*/* "$REAL_VITEST_ROOT"/vitest@*; do
     [ -e "$pkg/node_modules/vitest/package.json" ] || continue
     v="$(node -p "require('$pkg/node_modules/vitest/package.json').version" 2> /dev/null)" || continue
     major_minor="${v%.*}"
@@ -281,6 +299,11 @@ else
     [ "$r" = 0 ] && grep -qiE '1 passed|Tests +1 passed' "$WORK/out"; check "real vitest $version runs one test file through safe-vitest" $? "rc=$r $(tail -n 8 "$WORK/out") $(cat "$WORK/err")"
     (cd "$d" && SAFE_RUN_WORKERS=1 "$SAFE_VITEST" a.test.ts) > "$WORK/out" 2> "$WORK/err"; r=$?
     [ "$r" = 0 ]; check "real vitest $version runs with one worker" $? "rc=$r $(tail -n 8 "$WORK/out") $(cat "$WORK/err")"
+    for w in 1 2 3; do
+      if [ "${version%%.*}" = 0 ]; then own="VITEST_MAX_THREADS=$w"; else own="--maxWorkers=$w"; fi
+      (cd "$d" && if [ "${version%%.*}" = 0 ]; then VITEST_MAX_THREADS=$w "$SAFE_VITEST" a.test.ts; else "$SAFE_VITEST" a.test.ts "$own"; fi) > "$WORK/out" 2> "$WORK/err"; r=$?
+      [ "$r" = 0 ] && ! grep -q 'must not conflict' "$WORK/out" "$WORK/err"; check "real vitest $version runs with the caller's own maximum ($own)" $? "rc=$r $(tail -n 8 "$WORK/out") $(cat "$WORK/err")"
+    done
     ps_left="$(pgrep -f "vitest.*$d" || true)"
     [ -z "$ps_left" ]; check "real vitest $version leaves no process behind" $? "$ps_left"
   done

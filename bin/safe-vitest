@@ -9,8 +9,10 @@
 #   vitest 1 to 3: --maxWorkers=N --minWorkers=1
 #   vitest 4:      --maxWorkers=N
 #   vitest 0.x or an unknown version: no worker flag; safe-run's VITEST_*_THREADS/FORKS/WORKERS variables apply.
-# A caller's own worker or pool argument wins: none of the above is added, and safe-run then exports no VITEST_* worker
-# variables either (vitest applies them over the command line and the config).
+# A caller's own maximum (--maxWorkers or --poolOptions.*.max*, in either spelling) wins: no maximum is added, and safe-run
+# exports no VITEST_MAX_* variable either (vitest applies them over the command line and the config). The same holds for
+# the caller's own minimum (--minWorkers, --poolOptions.*.min*) and the minimum of 1. Vitest 0.x has no such flags: set
+# VITEST_MAX_THREADS or the config there, and the variable you set is kept. Other arguments (--poolOptions.*.isolate, --fileParallelism, --threads ...) do not limit workers, so the cap stays.
 #
 # Environment (defaults in brackets): the SAFE_RUN_* settings of safe-run (SAFE_RUN_WORKERS is N above), and
 #   SAFE_VITEST_CMD (yarn vitest | pnpm exec vitest | npx --no-install vitest, by lock file)
@@ -24,25 +26,26 @@ version="${SAFE_VITEST_VERSION:-$(node -p "require('vitest/package.json').versio
 major="${version%%.*}"
 
 case "${1:-}" in run|watch|dev) shift ;; esac
-rest=(); own_workers=0
+rest=(); own_max=0; own_min=0
 for a in "$@"; do
   case "$a" in
     --watch|--watch=*|-w) ;;
-    --maxWorkers|--maxWorkers=*|--max-workers|--max-workers=*|--minWorkers|--minWorkers=*|--min-workers|--min-workers=*) own_workers=1; rest+=("$a") ;;
-    --poolOptions*|--pool-options*|--fileParallelism*|--file-parallelism*|--no-file-parallelism|--single-thread|--threads|--no-threads) own_workers=1; rest+=("$a") ;;
+    --maxWorkers*|--max-workers*|--poolOptions.*.max*|--pool-options.*.max*) own_max=1; rest+=("$a") ;;
+    --minWorkers*|--min-workers*|--poolOptions.*.min*|--pool-options.*.min*) own_min=1; rest+=("$a") ;;
     *) rest+=("$a") ;;
   esac
 done
 # Ours go first: a caller's "--" would turn anything after it into test path filters.
 args=(run)
-if [ "$own_workers" -eq 0 ]; then
-  case "$major" in
-    1|2|3) args+=("--maxWorkers=$workers" "--minWorkers=1") ;;
-    ''|*[!0-9]*|0) ;;
-    *) args+=("--maxWorkers=$workers") ;;
-  esac
-fi
+case "$major" in
+  1|2|3)
+    [ "$own_max" -eq 0 ] && args+=("--maxWorkers=$workers")
+    [ "$own_min" -eq 0 ] && args+=("--minWorkers=1") ;;
+  ''|*[!0-9]*|0) ;;
+  *) [ "$own_max" -eq 0 ] && args+=("--maxWorkers=$workers") ;;
+esac
 args+=("${rest[@]}")
-if [ "$own_workers" -eq 1 ]; then export SAFE_RUN_OWN_WORKERS=1; else unset SAFE_RUN_OWN_WORKERS; fi
+if [ "$own_max" -eq 1 ]; then export SAFE_RUN_OWN_MAX=1; else unset SAFE_RUN_OWN_MAX; fi
+if [ "$own_min" -eq 1 ]; then export SAFE_RUN_OWN_MIN=1; else unset SAFE_RUN_OWN_MIN; fi
 
 run_tool vitest "$workers" "Retry with SAFE_RUN_WORKERS=1, or run fewer test files." "${args[@]}"
