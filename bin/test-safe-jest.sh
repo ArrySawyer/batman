@@ -19,6 +19,7 @@ cat > "$WORK/bin/jest-stub" <<'STUB'
 #!/usr/bin/env bash
 echo "start ${STUB_LABEL:-run}" >> "$STUB_LOG"
 printf '%s\n' "$@" > "$STUB_ARGS"
+[ -n "${STUB_ENV:-}" ] && env | grep -E '^VITEST_[A-Z_]*=' | sort > "$STUB_ENV"
 echo "scope=${STUB_IN_SCOPE:-no}" >> "$STUB_LOG"
 [ -n "${STUB_SLEEP:-}" ] && sleep "$STUB_SLEEP"
 [ -n "${STUB_KILL:-}" ] && kill -9 $$
@@ -146,6 +147,24 @@ cmd_in "$WORK/mono3"; grep -q '^npx --no-install jest .*x.test.ts' "$STUB_ARGS";
 export SAFE_JEST_CMD="$WORK/bin/jest-stub"
 reset; SAFE_JEST_CMD="$WORK/bin/jest-stub --extra" run a.test.ts
 has_arg --extra; check "SAFE_JEST_CMD overrides the command and may carry its own arguments" $? "$(cat "$STUB_ARGS" 2>/dev/null)"
+
+# 11. the shared SAFE_RUN_* names apply when no SAFE_JEST_* name is set, and the SAFE_JEST_* names win over them
+reset; SAFE_JEST_LOCK_FILE= SAFE_RUN_LOCK_FILE="$WORK/shared-lock" SAFE_RUN_MEMORY_MAX=2G run a.test.ts
+grep -q 'MemoryMax=2G' "$SYSD_LOG" && [ -e "$WORK/shared-lock" ]; check "SAFE_RUN_MEMORY_MAX and SAFE_RUN_LOCK_FILE apply when the SAFE_JEST_* ones are not set" $? "$(cat "$SYSD_LOG")"
+reset; SAFE_RUN_MEMORY_MAX=2G SAFE_JEST_MEMORY_MAX=1G run a.test.ts
+grep -q 'MemoryMax=1G' "$SYSD_LOG"; check "SAFE_JEST_MEMORY_MAX wins over SAFE_RUN_MEMORY_MAX" $? "$(cat "$SYSD_LOG")"
+reset; SAFE_RUN_LOCK_FILE="$WORK/shared-lock" SAFE_RUN_WAIT_SECONDS=1 SAFE_JEST_LOCK_FILE="$WORK/own-lock" bash -c '
+  exec 8> "$SAFE_RUN_LOCK_FILE"; flock -n 8
+  cd "$1/proj" && "$2" a.test.ts' _ "$WORK" "$SCRIPT" > "$WORK/out" 2> "$WORK/err"; r=$?
+[ "$r" = 0 ]; check "SAFE_JEST_LOCK_FILE gives safe-jest a lock of its own, apart from the shared one" $? "rc=$r $(cat "$WORK/err")"
+
+# 12. safe-jest's worker count comes from SAFE_JEST_WORKERS only, and the shared worker limits follow it
+export STUB_ENV="$WORK/env"
+unset SAFE_RUN_WORKERS VITEST_MAX_THREADS VITEST_MAX_FORKS VITEST_MAX_WORKERS VITEST_MIN_THREADS VITEST_MIN_FORKS
+reset; SAFE_JEST_WORKERS=3 run a.test.ts
+has_arg --maxWorkers=3 && grep -qxF VITEST_MAX_WORKERS=3 "$STUB_ENV" && grep -qxF VITEST_MAX_THREADS=3 "$STUB_ENV"; check "SAFE_JEST_WORKERS sets safe-jest's worker flag and the shared worker limits alike" $? "$(cat "$STUB_ARGS") $(cat "$STUB_ENV")"
+reset; SAFE_RUN_WORKERS=5 run a.test.ts
+has_arg --maxWorkers=2 && grep -qxF VITEST_MAX_WORKERS=2 "$STUB_ENV"; check "SAFE_RUN_WORKERS does not change safe-jest's worker count (still 2)" $? "$(cat "$STUB_ARGS") $(cat "$STUB_ENV")"
 
 echo; echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

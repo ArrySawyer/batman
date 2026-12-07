@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Run any heavy command one run at a time on this machine, inside a memory limit, so several agents running builds, type
+# checks, linters or tests at once cannot exhaust RAM.
+# Usage: safe-run [--] <command> [args...]      (run it from the directory the command should run in)
+#
+# - Takes one machine-wide lock (flock) for the whole run; the OS drops it once the run and anything it left running have
+#   ended. Other runs queue, up to the wait limit, then exit 75. Every safe-* script shares this lock by default.
+# - Runs the command unchanged (no arguments added) in a user-level systemd scope with a memory maximum and no swap, so a
+#   run over the limit is killed alone.
+# - The exit status is the command's. 137 (killed), 143 (stopped after a kill) and 134 (Node out of heap) are reported as
+#   probable memory kills.
+# - Exports, unless the caller set them: a Node heap limit of about 3/4 of the memory limit, MALLOC_ARENA_MAX=2, and vitest's
+#   worker limits (VITEST_MAX_THREADS, VITEST_MAX_FORKS, VITEST_MIN_THREADS and VITEST_MIN_FORKS for vitest 0.32 to 3,
+#   VITEST_MAX_WORKERS for vitest 4), the maximums not when SAFE_RUN_OWN_MAX is set and the minimums not when
+#   SAFE_RUN_OWN_MIN is set (see below). The heap limit is per Node
+#   process, so it lets a single Node process fail with its own error before the system kills it; with several processes
+#   (workers) the memory limit can still be hit first.
+# - The command inherits the lock, so children that outlive it keep it until they exit (flock -o/--close is not used on
+#   purpose).
+#
+# Environment (defaults in brackets):
+#   SAFE_RUN_MEMORY_MAX (3G)  SAFE_RUN_WAIT_SECONDS (900)  SAFE_RUN_LOCK_FILE (/tmp/safe-run.lock)  SAFE_RUN_WORKERS (2)
+#   SAFE_RUN_SYSTEMD_RUN (systemd-run)
+# Set by the safe-* wrappers for their own wording: SAFE_RUN_LABEL (safe-run), SAFE_RUN_KIND (none),
+#   SAFE_RUN_RETRY_HINT (what to retry with after a memory kill).
+# Set by safe-vitest when the caller passed its own maximum or minimum worker argument: SAFE_RUN_OWN_MAX, SAFE_RUN_OWN_MIN
+#   (any non-empty value); the matching vitest variables are not exported then, because vitest applies them over the
+#   command line and the config.
+
+memory_max="${SAFE_RUN_MEMORY_MAX:-3G}"
+wait_seconds="${SAFE_RUN_WAIT_SECONDS:-900}"
+lock_file="${SAFE_RUN_LOCK_FILE:-/tmp/safe-run.lock}"
+workers="${SAFE_RUN_WORKERS:-2}"
+systemd_run="${SAFE_RUN_SYSTEMD_RUN:-systemd-run}"
+label="${SAFE_RUN_LABEL:-safe-run}"
+kind="${SAFE_RUN_KIND:-}"
+noun="${kind:+$kind }run"
+failure="${kind:+$kind failure}"; failure="${failure:-failure of the command itself}"
+retry_hint="${SAFE_RUN_RETRY_HINT:-Retry with fewer parallel workers or a smaller scope.}"
+
+say() { echo "$label: $*" >&2; }
+
+[ "${1:-}" = "--" ] && shift
+if [ "$#" -eq 0 ]; then
+  echo "Usage: safe-run [--] <command> [args...]" >&2
+  exit 2
+fi
+
+command -v flock > /dev/null || { say "flock is not installed, so runs cannot take turns; refusing to run"; exit 1; }
+exec 9> "$lock_file" || { say "cannot open the lock file $lock_file"; exit 1; }
+if ! flock -n 9; then
+  say "another $noun holds the lock ($lock_file); waiting up to ${wait_seconds}s for my turn"
+  SECONDS=0
+  flock -w "$wait_seconds" -E 75 9
+  status=$?
+  if [ "$status" -eq 75 ]; then
+    say "gave up after waiting ${wait_seconds}s for another $noun to finish; nothing was run. Retry later."
+    exit 75
+  fi
+  [ "$status" -eq 0 ] || { say "could not take the lock $lock_file"; exit 1; }
+  say "got my turn after ${SECONDS}s of waiting"
+fi
+
+heap_mb="$(awk -v m="$memory_max" 'BEGIN {
+  if (match(m, /^[0-9]+(\.[0-9]+)?[KMGT]?$/) == 0) exit
+  u = substr(m, length(m), 1); n = m + 0
+  if (u == "K") n = n / 1024; else if (u == "G") n = n * 1024; else if (u == "T") n = n * 1048576
+  else if (u != "M") n = n / 1048576
+  printf "%d", n * 0.75 }')"
+case "${NODE_OPTIONS:-}" in
+  *max-old-space-size*|*max_old_space_size*) ;;
+  *) [ -n "$heap_mb" ] && [ "$heap_mb" -gt 0 ] && export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=$heap_mb" ;;
+esac
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+if [ -z "${SAFE_RUN_OWN_MAX:-}" ]; then
+  export VITEST_MAX_THREADS="${VITEST_MAX_THREADS:-$workers}" VITEST_MAX_FORKS="${VITEST_MAX_FORKS:-$workers}"
+  export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$workers}"
+fi
+if [ -z "${SAFE_RUN_OWN_MIN:-}" ]; then
+  export VITEST_MIN_THREADS="${VITEST_MIN_THREADS:-1}" VITEST_MIN_FORKS="${VITEST_MIN_FORKS:-1}"
+fi
+
+# OOMPolicy=kill: by default the scope only stops the command (SIGTERM, exit 143) when the OOM killer takes one of its children.
+limit=(--user --scope --quiet --collect -p "MemoryMax=$memory_max" -p MemorySwapMax=0)
+oom_policy=(-p OOMPolicy=kill)
+if ! command -v "$systemd_run" > /dev/null 2>&1; then
+  say "memory limit not applied: $systemd_run not found; running without it"
+  runner=()
+elif probe="$("$systemd_run" "${limit[@]}" "${oom_policy[@]}" true 2>&1)"; then
+  runner=("$systemd_run" "${limit[@]}" "${oom_policy[@]}")
+elif "$systemd_run" "${limit[@]}" true > /dev/null 2>&1; then
+  say "OOMPolicy=kill not supported by this systemd (needs 253 or newer); memory limit applied without it, so a memory kill may end as exit 143"
+  runner=("$systemd_run" "${limit[@]}")
+else
+  say "memory limit not applied: $systemd_run --user is not usable (${probe//$'\n'/ }); running without it"
+  runner=()
+fi
+
+"${runner[@]}" "$@"
+status=$?
+case "$status" in
+  137) say "the run was killed (exit 137), most likely for going over the $memory_max memory limit; this is not a $failure. $retry_hint" ;;
+  143) say "the run was stopped (exit 143), probably after the $memory_max memory limit killed one of its processes; this is not a $failure. $retry_hint" ;;
+  134) say "the run aborted (exit 134), probably because Node ran out of heap memory inside the $memory_max memory limit; this is not a $failure. $retry_hint" ;;
+esac
+exit "$status"

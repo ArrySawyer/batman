@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Run vitest one run at a time on this machine, inside a memory limit, so several agents testing at once cannot exhaust RAM.
+# Usage: safe-vitest [vitest args...]      (run it from the directory of the package whose tests you want)
+#
+# A thin wrapper over safe-run, which holds the machine-wide lock (shared with every safe-* script), the memory limit and
+# the memory-kill messages, and keeps vitest's exit status. This script runs exactly one `vitest run` (never watch mode; a
+# leading run, watch or dev from the caller is dropped) in the current directory with the repo's own runner, adds no --ci,
+# drops the watch flags, and adds the worker settings the installed vitest version accepts:
+#   vitest 1 to 3: --maxWorkers=N --minWorkers=1
+#   vitest 4:      --maxWorkers=N
+#   vitest 0.x or an unknown version: no worker flag; safe-run's VITEST_*_THREADS/FORKS/WORKERS variables apply.
+# A caller's own maximum (--maxWorkers or --poolOptions.*.max*, in either spelling) wins: no maximum is added, and safe-run
+# exports no VITEST_MAX_* variable either (vitest applies them over the command line and the config). The same holds for
+# the caller's own minimum (--minWorkers, --poolOptions.*.min*) and the minimum of 1. Vitest 0.x has no such flags: set
+# VITEST_MAX_THREADS there, and the variable you set is kept. Other arguments (--poolOptions.*.isolate, --fileParallelism,
+# --threads ...) do not limit workers, so the cap stays.
+#
+# Environment (defaults in brackets): the SAFE_RUN_* settings of safe-run (SAFE_RUN_WORKERS is N above), and
+#   SAFE_VITEST_CMD (yarn vitest | pnpm exec vitest | npx --no-install vitest, by lock file)
+#   SAFE_VITEST_VERSION (the version of the vitest package found from the current directory)
+
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
+. "$HERE/safe-wrapper.sh"
+workers="${SAFE_RUN_WORKERS:-2}"
+
+version="${SAFE_VITEST_VERSION:-$(node -p "require('vitest/package.json').version" 2> /dev/null)}"
+major="${version%%.*}"
+
+case "${1:-}" in run|watch|dev) shift ;; esac
+rest=(); own_max=0; own_min=0
+for a in "$@"; do
+  case "$a" in
+    --watch|--watch=*|-w) ;;
+    --maxWorkers*|--max-workers*|--poolOptions.*.max*|--pool-options.*.max*) own_max=1; rest+=("$a") ;;
+    --minWorkers*|--min-workers*|--poolOptions.*.min*|--pool-options.*.min*) own_min=1; rest+=("$a") ;;
+    *) rest+=("$a") ;;
+  esac
+done
+# Ours go first: a caller's "--" would turn anything after it into test path filters.
+args=(run)
+case "$major" in
+  1|2|3)
+    [ "$own_max" -eq 0 ] && args+=("--maxWorkers=$workers")
+    [ "$own_min" -eq 0 ] && args+=("--minWorkers=1") ;;
+  ''|*[!0-9]*|0) ;;
+  *) [ "$own_max" -eq 0 ] && args+=("--maxWorkers=$workers") ;;
+esac
+args+=("${rest[@]}")
+if [ "$own_max" -eq 1 ]; then export SAFE_RUN_OWN_MAX=1; else unset SAFE_RUN_OWN_MAX; fi
+if [ "$own_min" -eq 1 ]; then export SAFE_RUN_OWN_MIN=1; else unset SAFE_RUN_OWN_MIN; fi
+
+run_tool vitest "$workers" "Retry with SAFE_RUN_WORKERS=1, or run fewer test files." "${args[@]}"
