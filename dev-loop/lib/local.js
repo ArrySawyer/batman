@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileS
 import { join } from 'node:path';
 import { InputError, STATUS, STATUSES } from './constants.js';
 import { SCHEMA_VERSION, fieldsOf } from './state.js';
+import { parsePrRef } from './util.js';
 
 export const FIELD = /^([A-Za-z][A-Za-z ]*?):[ \t]*(.*)$/;
 
@@ -54,12 +55,11 @@ export function parseTicket(text, where, kind = 'build') {
   };
 }
 
-// `Waits for: owner/repo#N`. A malformed value is kept as written with no `pr`, so the engine can report it by line.
-const PR_REF = /^[\w.-]+\/[\w.-]+#\d+$/;
-
+// `Waits for: owner/repo#N` or the PR's URL. `pr` is always the `owner/repo#N` form; a malformed value is kept as
+// written with no `pr`, so the engine can report it by line.
 function waitsFor(value) {
   if (!value) return null;
-  return { value, pr: PR_REF.test(value) ? value : null };
+  return { value, pr: parsePrRef(value) };
 }
 
 function numbers(value, where) {

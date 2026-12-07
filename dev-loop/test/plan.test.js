@@ -222,6 +222,13 @@ test('a closed waited-for PR goes to a person, and a bad line is in plan.problem
   assert.deepEqual(result.problems.map((p) => [p.ticket, p.line]), [['B', 'Waits for: nope']]);
 });
 
+test('a ticket that waits for a PR by its URL is watched under the owner/repo#N form', () => {
+  const url = 'https://github.com/acme/lib/pull/12';
+  const result = plan([ticket('A', { ticket: { status: 'draft' }, waitsFor: { value: url, pr: url, state: 'open' } })], config);
+  assert.equal(result.decisions[0].waitsFor, 'acme/lib#12');
+  assert.deepEqual(result.watch, ['A']);
+});
+
 test('tickets without the line plan exactly as before', () => {
   const draft = ticket('A', { ticket: { status: 'draft' } });
   const result = plan([draft], config);

@@ -15,6 +15,16 @@ export function str(value) {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
+const PR_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
+const PR_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/;
+
+// `owner/repo#N` or a plain `https://github.com/owner/repo/pull/N` URL, both as `owner/repo#N`; null for anything else.
+export function parsePrRef(value) {
+  if (typeof value !== 'string') return null;
+  const m = PR_REF.exec(value) ?? PR_URL.exec(value);
+  return m ? `${m[1]}/${m[2]}#${m[3]}` : null;
+}
+
 export function seconds(ms) {
   return Math.floor(ms / 1000);
 }

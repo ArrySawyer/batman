@@ -19,6 +19,7 @@ import {
   normalizeTime,
   normalizeWorktree,
   oneLine,
+  parsePrRef,
   sameSha,
   seconds,
   str,
@@ -78,13 +79,11 @@ function normalizeBlocker(raw) {
   };
 }
 
-// The PR a draft ticket waits for: `value` is the header line's value as written, `pr` its `owner/repo#N` (null when
-// malformed), `state` what the dispatcher read (open, merged, closed; null or absent when it could not).
 function normalizeWaitsFor(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const state = raw.state ? String(raw.state).toLowerCase() : null;
   if (state !== null && !PR_STATES.includes(state)) throw new InputError(`snapshot.waitsFor.state must be one of ${PR_STATES.join(', ')}`);
-  const pr = str(raw.pr);
+  const pr = parsePrRef(str(raw.pr));
   return { value: str(raw.value) ?? pr ?? '', pr, state };
 }
 
@@ -883,7 +882,7 @@ function feedbackCap(s, m, config) {
 function waitsForPr(s, m) {
   const { value, pr, state } = s.waitsFor;
   const bad = (reason) => terminal('skip', reason, { problems: [{ ticket: s.ticket.id, line: `Waits for: ${value}`, reason }] });
-  if (!pr) return bad(`Waits for: "${value}" is not owner/repo#N, so the ticket stays ${STATUS.DRAFT}`);
+  if (!pr) return bad(`Waits for: "${value}" is not owner/repo#N or a pull request URL, so the ticket stays ${STATUS.DRAFT}`);
   if (state === 'open') return wait(`waiting for ${pr} to merge`, { waitsFor: pr });
   if (state === 'merged') return wait(`${pr} merged; ${STATUS.READY} to build`, { finish: STATUS.READY, promoted: true });
   if (state === 'closed') {

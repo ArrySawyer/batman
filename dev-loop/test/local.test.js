@@ -76,13 +76,34 @@ describe('Waits for', () => {
     assert.deepEqual(waitsFor('acme/some-repo.js#128'), { value: 'acme/some-repo.js#128', pr: 'acme/some-repo.js#128' });
   });
 
+  test('reads a plain pull request URL and keeps it as written, with pr in the owner/repo#N form', () => {
+    const value = 'https://github.com/acme/some-repo.js/pull/128';
+    assert.deepEqual(waitsFor(value), { value, pr: 'acme/some-repo.js#128' });
+  });
+
   test('a missing line is null, and a ticket without it parses as before', () => {
     assert.equal(parseTicket(ticket({ branch: 'f/02' }), 'pr.md', 'pr').waitsFor, null);
     assert.equal(parseTicket(ticket({ branch: 'f/02', extra: 'Waits for:\n' }), 'pr.md', 'pr').waitsFor, null);
   });
 
   test('a malformed value keeps what was written and has no PR', () => {
-    for (const value of ['12', '#12', 'acme/lib', 'acme/lib#', 'acme/lib#12x', 'acme/lib#12 and acme/lib#13', 'acme#12', 'https://github.com/acme/lib/pull/12']) {
+    for (const value of ['12', '#12', 'acme/lib', 'acme/lib#', 'acme/lib#12x', 'acme/lib#12 and acme/lib#13', 'acme#12']) {
+      assert.deepEqual(waitsFor(value), { value, pr: null }, value);
+    }
+  });
+
+  test('a URL that is not exactly a pull request URL is malformed', () => {
+    for (const value of [
+      'https://github.com/acme/lib/issues/12',
+      'https://github.com/acme/lib/pull/12/files',
+      'https://github.com/acme/lib/pull/12/',
+      'https://github.com/acme/lib/pull/12#issuecomment-1',
+      'https://github.com/acme/lib/pull/12?diff=split',
+      'https://github.com/acme/lib/pull/',
+      'https://github.com/acme/lib',
+      'http://github.com/acme/lib/pull/12',
+      'https://example.com/acme/lib/pull/12',
+    ]) {
       assert.deepEqual(waitsFor(value), { value, pr: null }, value);
     }
   });
@@ -101,6 +122,12 @@ describe('Waits for', () => {
       writeFileSync(join(dir, 'prs', '02-api', 'pr.md'), ticket({ title: '02: API', status, blockedBy: '01', branch: 'feat/02-api', extra: 'Waits for: acme/lib#12\n' }));
       assert.equal(trackerSnapshots(dir)[1].waitsFor, null, status);
     }
+  });
+
+  test('the snapshot carries the URL form with pr normalised', () => {
+    const dir = feature();
+    writeFileSync(join(dir, 'prs', '02-api', 'pr.md'), ticket({ title: '02: API', status: 'draft', blockedBy: '01', branch: 'feat/02-api', extra: 'Waits for: https://github.com/acme/lib/pull/12\n' }));
+    assert.deepEqual(trackerSnapshots(dir)[1].waitsFor, { value: 'https://github.com/acme/lib/pull/12', pr: 'acme/lib#12' });
   });
 
   test('through the engine: the dispatcher adds the PR state; merged promotes the draft ticket and the file says ready', () => {
