@@ -443,10 +443,28 @@ describe('review', () => {
     assert.equal(d.waitingOnCi, true);
   });
 
-  test('no CI checks after the grace period goes to a person', () => {
-    const d = next(reviewing({ pr: pr({ pushedAt: '2026-11-05T11:45:00Z' }), review: review(PASS_CLEAN), ci: { status: 'none' } }));
-    assert.equal(d.action, 'needs_human');
-    assert.match(d.question, /handoff/);
+  test('no CI checks after the grace period hands off without asking, saying why', () => {
+    const d = next(reviewing({ pr: pr({ pushedAt: '2026-11-05T11:45:00Z', draft: false }), review: review(PASS_CLEAN), ci: { status: 'none' } }));
+    assert.equal(d.action, 'handoff');
+    assert.equal(d.terminal, true);
+    assert.equal(d.askHuman, undefined);
+    assert.equal(d.question, undefined);
+    assert.equal(d.markReady, false);
+    assert.equal(state(d).end, 'handoff');
+    assert.equal(d.state.reason, 'ready to merge, review passed, no CI checks reported after 10 minutes');
+    assert.match(d.reason, /no CI checks.*10 minutes/);
+  });
+
+  test('a draft PR with no CI checks after the grace period is marked ready', () => {
+    const d = next(reviewing({ pr: pr({ pushedAt: '2026-11-05T11:45:00Z', draft: true }), review: review(PASS_CLEAN), ci: { status: 'none' } }));
+    assert.equal(d.action, 'handoff');
+    assert.equal(d.markReady, true);
+  });
+
+  test('the no-CI hand-off names the configured grace period', () => {
+    const d = decide(reviewing({ pr: pr({ pushedAt: '2026-11-05T11:20:00Z' }), review: review(PASS_CLEAN), ci: { status: 'none' } }), { ...config, ciGraceMinutes: 30 });
+    assert.equal(d.action, 'handoff');
+    assert.match(d.state.reason, /after 30 minutes/);
   });
 
   test('the grace period honours config.ciGraceMinutes', () => {
@@ -897,9 +915,10 @@ describe('questions and needs-human', () => {
       const automated = next(snap({ ticket: { status: 'needs-human' }, state: noCiState, pr: noCi(), answer: { text: 'no CI', override: 'handoff' } }));
     });
 
-    test('a plain answer on missing CI checks again and asks again', () => {
+    test('a plain answer on a paused review with still no CI checks hands off with the no-CI reason', () => {
       const d = next(snap({ ticket: { status: 'needs-human' }, state: noCiState, pr: noCi(), answer: 'try again' }));
-      assert.equal(d.action, 'needs_human');
+      assert.equal(d.action, 'handoff');
+      assert.match(d.state.reason, /no CI checks reported after 10 minutes/);
     });
 
     test('a plain answer on a closed PR asks again', () => {
@@ -1684,7 +1703,7 @@ describe('answers are consumed once', () => {
 
   test('a consumed answer that leads to a different question asks it', () => {
     const body = stateOf({ verdict: 'PASS', reviewed: H1, resume: 'review', asked: fingerprint('old?') });
-    const d = next(parkedAt(body, { state: body, pr: pr({ pushedAt: '2026-11-05T11:00:00Z' }), answer: 'try again' }));
+    const d = next(parkedAt(body, { state: body, pr: pr(), ci: { status: 'failure', head: H1, logsReadable: false }, answer: 'try again' }));
     assert.equal(d.action, 'needs_human');
     assert.equal(d.answerConsumed, true);
     assert.equal(d.askHuman, true);

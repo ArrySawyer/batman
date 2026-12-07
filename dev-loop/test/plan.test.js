@@ -169,7 +169,7 @@ test('plan-level now applies to every ticket', () => {
   const body = stateOf({ verdict: 'PASS', reviewed: H1 });
   const t = ticket('A', { ticket: { status: 'in-review-loop-1' }, state: body, pr: pr({ pushedAt: '2026-11-05T11:55:00Z' }), ci: { status: 'none' }, now: undefined });
   assert.equal(plan({ now: '2026-11-05T12:00:00Z', tickets: [t] }, config).decisions[0].action, 'wait');
-  assert.equal(plan({ now: '2026-11-05T13:00:00Z', tickets: [t] }, config).decisions[0].action, 'needs_human');
+  assert.equal(plan({ now: '2026-11-05T13:00:00Z', tickets: [t] }, config).decisions[0].action, 'handoff');
 });
 
 test('rejects input that is not a ticket list', () => {

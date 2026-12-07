@@ -596,9 +596,10 @@ function fromReviewing(s, m, config) {
     case 'failure':
       return fromFailingCi(s, m, config, nits);
     default:
-      return needsHuman(m, `review passed but the PR reports no CI checks after ${config.ciGraceMinutes} minutes`, {
-        resume: 'review',
-        question: `${pr.url ?? 'The PR'} passed review but reports no CI checks. Reply "handoff" to hand it off anyway, "retry" to check again, or "skip".`,
+      return terminal('handoff', `review passed and the PR reports no CI checks after ${config.ciGraceMinutes} minutes`, {
+        setStage: STAGE.HANDED_OFF,
+        nits,
+        humanReason: `ready to merge, review passed, no CI checks reported after ${config.ciGraceMinutes} minutes`,
       });
   }
 }
