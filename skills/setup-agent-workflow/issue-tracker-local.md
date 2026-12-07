@@ -50,7 +50,7 @@ Text of the comment.
 - `Blocked by:` lists numbers, or `none`. In `pr.md` the numbers are PR tickets (release order). In a build file they are sibling build tickets in the same `builds/` directory (build order). A build ticket never lists a ticket of another PR.
 - `Repo:` (PR and build tickets) is the repo's directory name under the workspace root, or `.` when `.scratch/` sits in the one repo.
 - `Branch:` is written when the ticket is created. Default for a PR ticket: `<feature-slug>/<NN>-<slug>`. For a build ticket: its PR ticket's branch plus `-b<NN>`. It never changes once work has started; before that a project's mirror may replace it (see Mirror).
-- `MOSCOW:` (PR tickets; also allowed in `spec.md`) is the priority `to-tickets` picked: `MUST`, `SHOULD`, `COULD` or `WONT`. The loop ignores it; a mirror may show it.
+- `MOSCOW:` (PR tickets; also allowed in `spec.md`) is the priority `to-tickets` picked: `MUST`, `SHOULD`, `COULD` or `WONT`. It is for tracking tickets only: it never changes a ticket's status or how anything is built. The loop ignores it; a mirror may show it.
 - A mirror may add its own header lines (a link to the ticket it made, a project name). The loop ignores any header line it does not know.
 - Comments append under `## Comments`, each as `### <UTC time> <author>`.
 - `spec.md` has `Status:` and then the spec in the `to-spec` template.
@@ -70,7 +70,7 @@ Text of the comment.
 
 The `dev-loop` engine reasons about exactly these words and nothing else; a `Status:` line with any other word is refused.
 
-`to-tickets` creates PR tickets as `ready` (a `COULD` one as `draft`) and build tickets as `draft`. The loop moves them from there; a PR ticket's go-ahead is `/dev-loop`, typed by a person.
+`to-tickets` creates PR tickets as `ready`, whatever their `MOSCOW:` value, and build tickets as `draft`. The loop moves them from there; a PR ticket's go-ahead is `/dev-loop`, typed by a person.
 
 ## state.json
 

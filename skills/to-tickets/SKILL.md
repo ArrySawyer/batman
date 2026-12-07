@@ -75,7 +75,7 @@ The tickets are local files under `.scratch/<feature-slug>/`, in the layout the 
 
 - Each PR ticket is `prs/<NN>-<slug>/pr.md`, numbered from `01` in dependency order (blockers first); each of its build tickets is `prs/<NN>-<slug>/builds/<NN>-<slug>.md`, numbered from `01` within its PR ticket. One ticket per file, never a combined file. A new ticket takes the next free number; never renumber.
 - Header lines, in this order, then the body (the template below): `Status:`, `Blocked by:`, `Repo:`, `Branch:`, `MOSCOW:` (PR tickets).
-  - `Status:` PR tickets `ready`, except a PR ticket whose MOSCOW value is `COULD`, which is `draft` so it does not build until a person sets it to `ready`; build tickets `draft` (their PR ticket's go-ahead is the trigger; the loop moves them on).
+  - `Status:` PR tickets `ready`, whatever their MOSCOW value; build tickets `draft` (their PR ticket's go-ahead is the trigger; the loop moves them on).
   - `Blocked by:` ticket numbers within the tier (PR numbers in `pr.md`, sibling build numbers in a build file), or `none`. Never a number from another PR ticket in a build file.
   - `Repo:` the repo's directory name under the workspace root (the one the work goes in), or `.` when `.scratch/` sits in the one repo.
   - `Branch:` written now: `<feature-slug>/<NN>-<slug>` for a PR ticket; its PR ticket's branch plus `-b<NN>` for a build ticket. Never name a branch any other way. It never changes once work has started; the project's mirror may replace it before then (step 7).
@@ -113,4 +113,4 @@ Avoid specific file paths or code snippets: they go stale fast. Exception: if a 
 
 Read `docs/agents/issue-tracker.md`. If it is missing, use local files as above, say so, and suggest `/setup-agent-workflow`; with no file there is no mirror, so skip the rest of this step. If it has a `## Mirror` section naming a mirror (`Mirror: <skill>`), read that skill and run its sync for this feature folder now, before anything is built (`tracker-operations.md` in the `setup-agent-workflow` skill's folder, **Mirror**). It may ask for something only the user can name (such as a destination); ask once. It may replace the PR tickets' `Branch:` lines (and their build tickets' branches); never build, or name a branch, before it has run. With no mirror (`Mirror: none` or no section), skip this step.
 
-After writing the files, they are the record, and the user can edit any of them. Raise only what needs them, such as a `COULD` PR ticket left at `draft` for them to promote. If `to-feature` is running, carry on to `dev-loop` without waiting. Otherwise tell the user to type `/dev-loop` in this thread to build the tickets.
+After writing the files, they are the record, and the user can edit any of them. Raise only what needs them. If `to-feature` is running, carry on to `dev-loop` without waiting. Otherwise tell the user to type `/dev-loop` in this thread to build the tickets.
