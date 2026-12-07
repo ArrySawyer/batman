@@ -1606,6 +1606,90 @@ describe('CI timing', () => {
   });
 });
 
+describe('a draft ticket that waits for another PR', () => {
+  const waits = (state, over = {}) => snap({ ticket: { status: 'draft' }, waitsFor: { value: 'acme/lib#12', pr: 'acme/lib#12', state }, ...over });
+
+  test('while the PR is open it stays draft, names the PR and writes nothing', () => {
+    const d = next(waits('open'));
+    assert.equal(d.action, 'wait');
+    assert.equal(d.setStatus, null);
+    assert.equal(d.state, null);
+    assert.equal(d.waitsFor, 'acme/lib#12');
+    assert.equal(d.terminal, false);
+    assert.match(d.reason, /acme\/lib#12/);
+    assert.equal(d.askHuman, undefined);
+  });
+
+  test('once it merged the ticket is set to ready, with no message to a person', () => {
+    const d = next(waits('merged'));
+    assert.equal(d.setStatus, 'ready');
+    assert.equal(d.promoted, true);
+    assert.equal(d.question, undefined);
+    assert.equal(d.askHuman, undefined);
+    assert.equal(d.state, null);
+    assert.match(d.reason, /acme\/lib#12.*merged/);
+  });
+
+  test('a ready ticket then builds as before', () => {
+    const d = next(snap({ ticket: { status: 'ready' }, waitsFor: { value: 'acme/lib#12', pr: 'acme/lib#12', state: 'merged' } }));
+    assert.equal(d.action, 'build');
+  });
+
+  test('closed without merging goes to a person with a plain question', () => {
+    const d = next(waits('closed'));
+    assert.equal(d.action, 'needs_human');
+    assert.equal(d.setStatus, 'needs-human');
+    assert.equal(d.askHuman, true);
+    assert.match(d.question, /acme\/lib#12/);
+    assert.match(d.question, /closed without merging/);
+    assert.match(d.question, /Waits for/);
+    assert.match(d.question, /ready/);
+    assert.match(d.question, /skip/);
+    assert.equal(state(d).end ?? null, null);
+  });
+
+  test('once at needs-human the line is ignored: the person promoting the ticket builds it', () => {
+    const asked = next(waits('closed'));
+    const d = next(snap({ ticket: { status: 'needs-human' }, state: asked.state, waitsFor: { value: 'acme/lib#12', pr: 'acme/lib#12', state: 'closed' }, answer: 'go ahead' }));
+    assert.equal(d.action, 'build');
+  });
+
+  test('the line is ignored on every status but draft', () => {
+    for (const status of ['ready', 'building', 'in-review-loop-1', 'done', 'closed']) {
+      const withLine = next(snap({ ticket: { status }, pr: status === 'ready' ? null : pr(), waitsFor: { value: 'acme/lib#12', pr: 'acme/lib#12', state: 'closed' } }));
+      const without = next(snap({ ticket: { status }, pr: status === 'ready' ? null : pr() }));
+      assert.deepEqual(withLine, without, status);
+    }
+  });
+
+  test('a malformed line is a problem naming the ticket and the line, and the ticket stays draft', () => {
+    const d = next(snap({ ticket: { status: 'draft' }, waitsFor: { value: 'acme/lib 12', pr: null, state: null } }));
+    assert.equal(d.setStatus, null);
+    assert.equal(d.waitsFor, undefined);
+    assert.equal(d.problems.length, 1);
+    assert.equal(d.problems[0].ticket, 'T-1');
+    assert.equal(d.problems[0].line, 'Waits for: acme/lib 12');
+    assert.match(d.problems[0].reason, /owner\/repo#N/);
+  });
+
+  test('a PR the dispatcher could not read is a problem, and the ticket stays draft', () => {
+    for (const unread of [null, undefined]) {
+      const d = next(waits(unread));
+      assert.equal(d.setStatus, null);
+      assert.equal(d.waitsFor, undefined);
+      assert.match(d.problems[0].reason, /could not read acme\/lib#12/);
+      assert.equal(d.problems[0].ticket, 'T-1');
+    }
+  });
+
+  test('a draft ticket with no line is skipped as before', () => {
+    const d = next(snap({ ticket: { status: 'draft' }, waitsFor: null }));
+    assert.equal(d.action, 'skip');
+    assert.match(d.reason, /waiting for a person to set ready/);
+    assert.equal(d.problems, undefined);
+  });
+});
+
 describe('draft mid-loop, and what needs-human means', () => {
   test('a PR ticket put back to draft is skipped and left alone', () => {
     const d = next(snap({ ticket: { status: 'draft' }, pr: pr(), completed: 'review', review: review(FAIL_TEXT) }));

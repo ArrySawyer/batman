@@ -194,3 +194,36 @@ test("a queued fix keeps a person's pending answer in its state until it is real
   assert.equal(d.state.ans, 1);
   assert.equal(d.state.at, undefined);
 });
+
+test('a draft ticket waiting for an open PR is in plan.watch with the PR; the plan is done', () => {
+  const waiting = ticket('A', { ticket: { status: 'draft' }, waitsFor: { value: 'acme/lib#12', pr: 'acme/lib#12', state: 'open' } });
+  const result = plan([waiting], config);
+  assert.deepEqual(result.watch, ['A']);
+  assert.equal(result.decisions[0].waitsFor, 'acme/lib#12');
+  assert.deepEqual(result.dispatch, []);
+  assert.equal(result.done, true);
+  assert.deepEqual(result.problems, []);
+});
+
+test('a ticket promoted because its waited-for PR merged holds the plan open so the next plan builds it', () => {
+  const merged = ticket('A', { ticket: { status: 'draft' }, waitsFor: { value: 'acme/lib#12', pr: 'acme/lib#12', state: 'merged' } });
+  const result = plan([merged], config);
+  assert.equal(result.decisions[0].setStatus, 'ready');
+  assert.deepEqual(result.watch, []);
+  assert.equal(result.done, false);
+});
+
+test('a closed waited-for PR goes to a person, and a bad line is in plan.problems', () => {
+  const closed = ticket('A', { ticket: { status: 'draft' }, waitsFor: { value: 'acme/lib#12', pr: 'acme/lib#12', state: 'closed' } });
+  const bad = ticket('B', { ticket: { status: 'draft' }, waitsFor: { value: 'nope', pr: null, state: null } });
+  const result = plan([closed, bad], config);
+  assert.equal(result.decisions[0].action, 'needs_human');
+  assert.deepEqual(result.watch, []);
+  assert.deepEqual(result.problems.map((p) => [p.ticket, p.line]), [['B', 'Waits for: nope']]);
+});
+
+test('tickets without the line plan exactly as before', () => {
+  const draft = ticket('A', { ticket: { status: 'draft' } });
+  const result = plan([draft], config);
+  assert.deepEqual([result.watch, result.problems, result.done], [[], [], true]);
+});

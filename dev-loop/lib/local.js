@@ -48,9 +48,18 @@ export function parseTicket(text, where, kind = 'build') {
     blockedBy: numbers(fields['blocked by'], where),
     repo: fields.repo || null,
     branch: fields.branch || null,
+    waitsFor: kind === 'pr' ? waitsFor(fields['waits for']) : null,
     fields,
     text: String(text),
   };
+}
+
+// `Waits for: owner/repo#N`. A malformed value is kept as written with no `pr`, so the engine can report it by line.
+const PR_REF = /^[\w.-]+\/[\w.-]+#\d+$/;
+
+function waitsFor(value) {
+  if (!value) return null;
+  return { value, pr: PR_REF.test(value) ? value : null };
 }
 
 function numbers(value, where) {
@@ -133,6 +142,7 @@ export function trackerSnapshots(dir) {
     return {
       ticket: { id: pr.id, status: pr.status, branch: pr.branch, state: ownState(pr.state), text: pr.text },
       repo: pr.repo,
+      waitsFor: pr.status === STATUS.DRAFT ? pr.waitsFor : null,
       blockers: resolve(pr.blockedBy, prs, pr.id, pr.path).map((b) => ({
         id: b.id,
         status: b.status,

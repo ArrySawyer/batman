@@ -48,6 +48,7 @@ Text of the comment.
 
 - `Status:` is one of the statuses below. `spec.md` takes it too, for people only; the loop ignores it.
 - `Blocked by:` lists numbers, or `none`. In `pr.md` the numbers are PR tickets (release order). In a build file they are sibling build tickets in the same `builds/` directory (build order). A build ticket never lists a ticket of another PR.
+- `Waits for:` (PR tickets only, optional) is `owner/repo#N`: a pull request, in any repo, that has to merge first. It matters only while the ticket is `draft`; on any other status it is ignored. While that PR is open the loop leaves the ticket `draft` and watches the PR; when it merges the loop sets the ticket to `ready` and builds it; when it closes without merging the ticket goes to `needs-human` with a question (remove the line and set `ready`, or drop it). A value that is not `owner/repo#N`, or a PR the loop cannot read, is reported with the ticket and the line and the ticket stays `draft`. It names one PR, and a build ticket's `Waits for:` line is ignored. `Blocked by:` still orders tickets of the same feature.
 - `Repo:` (PR and build tickets) is the repo's directory name under the workspace root, or `.` when `.scratch/` sits in the one repo.
 - `Branch:` is written when the ticket is created. Default for a PR ticket: `<feature-slug>/<NN>-<slug>`. For a build ticket: its PR ticket's branch plus `-b<NN>`. It never changes once work has started; before that a project's mirror may replace it (see Mirror).
 - `MOSCOW:` (PR tickets; also allowed in `spec.md`) is the priority `to-tickets` picked: `MUST`, `SHOULD`, `COULD` or `WONT`. The loop ignores it; a mirror may show it.
@@ -59,7 +60,7 @@ Text of the comment.
 
 | Status | Meaning | Where it applies |
 | --- | --- | --- |
-| `draft` | Not in the loop's queue: a build ticket waiting for its PR ticket's go-ahead, or a PR ticket nobody has promoted | PR, build |
+| `draft` | Not in the loop's queue: a build ticket waiting for its PR ticket's go-ahead, or a PR ticket nobody has promoted (one with a `Waits for:` line is promoted by the loop when that PR merges) | PR, build |
 | `ready` | PR ticket approved to build | PR |
 | `building` | A builder is working | PR, build |
 | `built` | Build ticket built and merged into its PR branch | build |

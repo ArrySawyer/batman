@@ -9,8 +9,8 @@ import { applyDecisions, parseTicket, readFeature, trackerSnapshots } from '../l
 import { plan } from '../lib/plan.js';
 import { H1, NOW, config } from './helpers.js';
 
-function ticket({ title = '01: Thing', status = 'ready', blockedBy = 'none', repo = 'svc', branch, body = '## What to build\n\nIt.\n' } = {}) {
-  return `# ${title}\n\nStatus: ${status}\nBlocked by: ${blockedBy}\nRepo: ${repo}\nBranch: ${branch}\n\n${body}\n## Comments\n`;
+function ticket({ title = '01: Thing', status = 'ready', blockedBy = 'none', repo = 'svc', branch, extra = '', body = '## What to build\n\nIt.\n' } = {}) {
+  return `# ${title}\n\nStatus: ${status}\nBlocked by: ${blockedBy}\nRepo: ${repo}\nBranch: ${branch}\n${extra}\n${body}\n## Comments\n`;
 }
 
 // A feature with two PR tickets (02 is blocked by 01) and two build tickets under 01 (the second is blocked by the first).
@@ -66,6 +66,54 @@ describe('parseTicket', () => {
     assert.throws(() => parseTicket('# 1: T\n\n## Body\n', 'a.md'), /a\.md: no Status: line/);
     assert.throws(() => parseTicket('# 1: T\n\nStatus: Ready for work\n', 'a.md'), /Status "Ready for work" is not one of/);
     assert.throws(() => parseTicket('# 1: T\n\nStatus: ready\nBlocked by: T-5\n', 'a.md'), /use ticket numbers or none/);
+  });
+});
+
+describe('Waits for', () => {
+  const waitsFor = (value, status = 'draft', kind = 'pr') => parseTicket(ticket({ status, branch: 'f/02', extra: `Waits for: ${value}\n` }), 'pr.md', kind).waitsFor;
+
+  test('reads owner/repo#N, with the value as written', () => {
+    assert.deepEqual(waitsFor('acme/some-repo.js#128'), { value: 'acme/some-repo.js#128', pr: 'acme/some-repo.js#128' });
+  });
+
+  test('a missing line is null, and a ticket without it parses as before', () => {
+    assert.equal(parseTicket(ticket({ branch: 'f/02' }), 'pr.md', 'pr').waitsFor, null);
+    assert.equal(parseTicket(ticket({ branch: 'f/02', extra: 'Waits for:\n' }), 'pr.md', 'pr').waitsFor, null);
+  });
+
+  test('a malformed value keeps what was written and has no PR', () => {
+    for (const value of ['12', '#12', 'acme/lib', 'acme/lib#', 'acme/lib#12x', 'acme/lib#12 and acme/lib#13', 'acme#12', 'https://github.com/acme/lib/pull/12']) {
+      assert.deepEqual(waitsFor(value), { value, pr: null }, value);
+    }
+  });
+
+  test('a build ticket ignores the line', () => {
+    assert.equal(waitsFor('acme/lib#12', 'draft', 'build'), null);
+  });
+
+  test('the snapshot carries it only while the ticket is draft (the dispatcher reads the PR state for that one)', () => {
+    const dir = feature();
+    writeFileSync(join(dir, 'prs', '02-api', 'pr.md'), ticket({ title: '02: API', status: 'draft', blockedBy: '01', branch: 'feat/02-api', extra: 'Waits for: acme/lib#12\n' }));
+    const [one, two] = trackerSnapshots(dir);
+    assert.deepEqual(two.waitsFor, { value: 'acme/lib#12', pr: 'acme/lib#12' });
+    assert.equal(one.waitsFor, null);
+    for (const status of ['ready', 'building', 'needs-human', 'done']) {
+      writeFileSync(join(dir, 'prs', '02-api', 'pr.md'), ticket({ title: '02: API', status, blockedBy: '01', branch: 'feat/02-api', extra: 'Waits for: acme/lib#12\n' }));
+      assert.equal(trackerSnapshots(dir)[1].waitsFor, null, status);
+    }
+  });
+
+  test('through the engine: the dispatcher adds the PR state; merged promotes the draft ticket and the file says ready', () => {
+    const dir = feature();
+    writeFileSync(join(dir, 'prs', '02-api', 'pr.md'), ticket({ title: '02: API', status: 'draft', blockedBy: 'none', branch: 'feat/02-api', extra: 'Waits for: acme/lib#12\n' }));
+    const [one, two] = trackerSnapshots(dir);
+    const tickets = (prState) => [one, { ...two, waitsFor: { ...two.waitsFor, state: prState } }].map((t) => ({ ...t, defaultBranch: 'main' }));
+    const open = plan({ now: NOW, tickets: tickets('open') }, config);
+    assert.deepEqual(open.watch, ['02-api']);
+    assert.deepEqual(applyDecisions(dir, open).map((c) => c.ticket), ['01-queue', '01-queue/01-schema', '01-queue'], 'nothing is written for the waiting ticket');
+    const merged = plan({ now: NOW, tickets: tickets('merged') }, config);
+    applyDecisions(dir, merged);
+    assert.match(read(dir, 'prs', '02-api', 'pr.md'), /^Status: ready$/m);
   });
 });
 

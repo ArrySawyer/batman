@@ -78,6 +78,16 @@ function normalizeBlocker(raw) {
   };
 }
 
+// The PR a draft ticket waits for: `value` is the header line's value as written, `pr` its `owner/repo#N` (null when
+// malformed), `state` what the dispatcher read (open, merged, closed; null or absent when it could not).
+function normalizeWaitsFor(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const state = raw.state ? String(raw.state).toLowerCase() : null;
+  if (state !== null && !PR_STATES.includes(state)) throw new InputError(`snapshot.waitsFor.state must be one of ${PR_STATES.join(', ')}`);
+  const pr = str(raw.pr);
+  return { value: str(raw.value) ?? pr ?? '', pr, state };
+}
+
 export function normalizeSnapshot(raw, ctx = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new InputError('snapshot must be a JSON object');
   const ticket = raw.ticket;
@@ -149,6 +159,7 @@ export function normalizeSnapshot(raw, ctx = {}) {
     buildTickets,
     inFlight: raw.inFlight === true ? true : raw.inFlight === false ? false : null,
     repo: str(raw.repo),
+    waitsFor: normalizeWaitsFor(raw.waitsFor),
     blockers: Array.isArray(raw.blockers) ? raw.blockers.map(normalizeBlocker) : [],
     defaultBranch,
     pr,
@@ -868,11 +879,27 @@ function feedbackCap(s, m, config) {
   });
 }
 
+// A draft ticket with a `Waits for:` line is decided from the state of the PR it names, as the dispatcher read it.
+function waitsForPr(s, m) {
+  const { value, pr, state } = s.waitsFor;
+  const bad = (reason) => terminal('skip', reason, { problems: [{ ticket: s.ticket.id, line: `Waits for: ${value}`, reason }] });
+  if (!pr) return bad(`Waits for: "${value}" is not owner/repo#N, so the ticket stays ${STATUS.DRAFT}`);
+  if (state === 'open') return wait(`waiting for ${pr} to merge`, { waitsFor: pr });
+  if (state === 'merged') return wait(`${pr} merged; ${STATUS.READY} to build`, { finish: STATUS.READY, promoted: true });
+  if (state === 'closed') {
+    return needsHuman(m, `${pr}, the PR it waited for, closed without merging`, {
+      question: `${s.ticket.id} waited for ${pr}, which closed without merging, so there is nothing to wait for. Remove its Waits for line and set the ticket to ${STATUS.READY}, or reply "skip" to drop it.`,
+    });
+  }
+  return bad(`could not read ${pr}, the PR it waits for, so the ticket stays ${STATUS.DRAFT}`);
+}
+
 function route(s, m, config, ctx) {
   const { ticket } = s;
   let { pr } = s;
   if (ticket.closed) return terminal('skip', `ticket is ${ticket.status ?? 'closed'}`);
   if (pr?.state === 'merged') return terminal('skip', 'PR is merged', { finish: STATUS.DONE });
+  if (ticket.status === STATUS.DRAFT && s.waitsFor) return waitsForPr(s, m);
   if (ticket.off) return terminal('skip', ticket.off);
   if (ticket.badStatus) return needsHuman(m, ticket.badStatus);
   if (pr?.state === 'closed' && ticket.stage === STAGE.BUILDING) {
@@ -1013,6 +1040,9 @@ function redispatch(s, m, config, d, returned) {
 
 const PASSTHROUGH = [
   'question',
+  'problems',
+  'waitsFor',
+  'promoted',
   'base',
   'stackedOn',
   'blockerMerged',
@@ -1086,7 +1116,7 @@ function buildsOf(s, config, routed, reason) {
 function withBuilds(decision, builds) {
   if (!builds) return decision;
   decision.builds = builds.results.map((r) => r.decision);
-  if (builds.problems.length) decision.problems = builds.problems;
+  if (builds.problems.length) decision.problems = [...(decision.problems ?? []), ...builds.problems];
   return decision;
 }
 

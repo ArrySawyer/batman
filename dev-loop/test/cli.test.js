@@ -35,6 +35,15 @@ test('plan prints decisions and the dispatch list', () => {
   assert.deepEqual(JSON.parse(out).dispatch, ['T-1']);
 });
 
+test('next and plan handle a draft ticket that waits for another PR', () => {
+  const waiting = (state) => snap({ ticket: { status: 'draft' }, waitsFor: { value: 'acme/lib#12', pr: 'acme/lib#12', state } });
+  const merged = JSON.parse(call(['next'], JSON.stringify(waiting('merged'))).out);
+  assert.deepEqual([merged.action, merged.setStatus], ['wait', 'ready']);
+  const open = JSON.parse(call(['plan'], JSON.stringify({ tickets: [waiting('open')] })).out);
+  assert.deepEqual([open.watch, open.done], [['T-1'], true]);
+  assert.equal(JSON.parse(call(['next'], JSON.stringify(waiting('closed'))).out).action, 'needs_human');
+});
+
 test('verdict exits 0 for a valid review and 1 for an invalid one', () => {
   const ok = call(['verdict'], FAIL_TEXT);
   assert.equal(ok.code, 0);

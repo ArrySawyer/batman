@@ -74,9 +74,10 @@ export function plan(input, config) {
     dispatch,
     inFlight,
     slots,
-    watch: decisions.filter((d) => d.waitingOnCi === true || d.action === 'retarget').map((d) => d.ticket),
+    watch: decisions.filter((d) => d.waitingOnCi === true || d.action === 'retarget' || d.waitsFor).map((d) => d.ticket),
     problems: decisions.flatMap((d) => d.problems ?? []),
-    // Not done while a draft PR is to be opened: the next plan, once it is open, may dispatch its first review.
-    done: inFlight === 0 && dispatch.length === 0 && !decisions.some((d) => d.openPr),
+    // Not done while a draft PR is to be opened (the next plan, once it is open, may dispatch its first review) or a
+    // ticket was just promoted to ready (the next plan builds it).
+    done: inFlight === 0 && dispatch.length === 0 && !decisions.some((d) => d.openPr || d.promoted),
   };
 }
