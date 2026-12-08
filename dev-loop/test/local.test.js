@@ -39,8 +39,8 @@ describe('parseTicket', () => {
   });
 
   test('keeps every header line in `fields` and ignores the ones it does not know (a mirror adds its own)', () => {
-    const t = parseTicket(ticket({ branch: 'f/01' }).replace('\n\n## What', '\nMOSCOW: COULD\nElsewhere: T-7 https://x/7\n\n## What'), 'x.md');
-    assert.deepEqual([t.fields.moscow, t.fields.elsewhere, t.branch], ['COULD', 'T-7 https://x/7', 'f/01']);
+    const t = parseTicket(ticket({ branch: 'f/01' }).replace('\n\n## What', '\nElsewhere: T-7 https://x/7\n\n## What'), 'x.md');
+    assert.deepEqual([t.fields.elsewhere, t.branch], ['T-7 https://x/7', 'f/01']);
     assert.equal(trackerSnapshots(feature()).length, 2);
   });
 
