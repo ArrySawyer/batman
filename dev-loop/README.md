@@ -257,13 +257,13 @@ In `plan`:
     "builds": [
       { "ticket": "01-schema", "kind": "build", "prTicket": "01-reminder-api", "action": "build",
         "setStatus": "building", "state": { "schemaVersion": 1, "redo": 0, "at": 1794218400 },
-        "agent": { "provider": "claudeAgent", "model": "claude-opus-5-5" },
+        "agent": { "provider": "claudeAgent", "model": "claude-sonnet-5-5" },
         "branch": "reminders/01-reminder-api-b01", "prBranch": "reminders/01-reminder-api", "base": "main" },
       { "ticket": "02-endpoint", "kind": "build", "prTicket": "01-reminder-api", "action": "wait",
         "setStatus": null, "state": null, "reason": "waiting for build tickets 01-schema", "waitingOn": ["01-schema"] },
       { "ticket": "03-copy", "kind": "build", "prTicket": "01-reminder-api", "action": "build",
         "setStatus": "building", "state": { "schemaVersion": 1, "redo": 0, "at": 1794218400 },
-        "agent": { "provider": "claudeAgent", "model": "claude-opus-5-5" },
+        "agent": { "provider": "claudeAgent", "model": "claude-sonnet-5-5" },
         "branch": "reminders/01-reminder-api-b03", "prBranch": "reminders/01-reminder-api", "base": "main" }
     ]
   }],
@@ -292,7 +292,7 @@ In `plan`:
 }
 ```
 
-**Later ticks**: once all three are `built`, the PR ticket gets `review` (`setStatus: "in-review-loop-1"`, `buildTickets` the three ids, `agent` the reviewer, `claude-fable-5-2`, never the builder's model, and `state` with `"run": "review"` and an `at` stamp). A FAIL dispatches the fixer (`round` 1, still `in-review-loop-1`); its return dispatches review 2 (`setStatus: "in-review-loop-2"`), and so on: fix 2 on loop 2, review 3 and fix 3 on loop 3, and the final check review stays on loop 3. A clean PASS with green CI is `handoff` (`setStatus: "needs-human"`, `"end": "handoff"` in the state, `"reason": "ready to merge, review passed, CI green"`). Had the loop-2 fixer dropped (no result, nothing running), the next tick would review the current head again on `in-review-loop-2`, giving the fix's round back. Had `02-endpoint`'s builder stopped with a question, it would go to `needs-human` while the PR ticket stayed `building` (`03-copy` can still move); only when every remaining build ticket is stuck does the PR ticket go to `needs-human` itself.
+**Later ticks**: once all three are `built`, the PR ticket gets `review` (`setStatus: "in-review-loop-1"`, `buildTickets` the three ids, `agent` the reviewer, `claude-opus-5-5`, never the builder's model, and `state` with `"run": "review"` and an `at` stamp). A FAIL dispatches the fixer (`round` 1, still `in-review-loop-1`); its return dispatches review 2 (`setStatus: "in-review-loop-2"`), and so on: fix 2 on loop 2, review 3 and fix 3 on loop 3, and the final check review stays on loop 3. A clean PASS with green CI is `handoff` (`setStatus: "needs-human"`, `"end": "handoff"` in the state, `"reason": "ready to merge, review passed, CI green"`). Had the loop-2 fixer dropped (no result, nothing running), the next tick would review the current head again on `in-review-loop-2`, giving the fix's round back. Had `02-endpoint`'s builder stopped with a question, it would go to `needs-human` while the PR ticket stayed `building` (`03-copy` can still move); only when every remaining build ticket is stuck does the PR ticket go to `needs-human` itself.
 
 ## Rules it enforces
 

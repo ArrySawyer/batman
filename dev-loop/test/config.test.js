@@ -10,9 +10,9 @@ test('the shipped config is valid, caps at 3 rounds, has no parallelism cap, and
   assert.equal(config.maxRounds, 3);
   assert.equal(config.minRounds, undefined, 'no floor: a clean review stops the loop, maxRounds caps the fix passes');
   assert.equal(config.maxParallel, null);
-  assert.equal(config.builder.model, 'claude-opus-5-5');
-  assert.equal(config.reviewer.model, 'claude-fable-5-2');
-  assert.equal(config.fixer.model, 'claude-opus-5-5');
+  assert.equal(config.builder.model, 'claude-sonnet-5-5');
+  assert.equal(config.reviewer.model, 'claude-opus-5-5');
+  assert.equal(config.fixer.model, 'claude-sonnet-5-5');
   assert.equal(config.ciGraceMinutes, 10);
   assert.equal(config.ciRerun, false, 'off until the gateway offers a re-run (T-7109)');
   assert.equal(config.agentMarker, '🤖 dev-loop');
