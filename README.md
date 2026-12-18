@@ -16,10 +16,9 @@ You describe what you want, or link a ticket. The agent grills you until there i
 
 ```mermaid
 flowchart LR
-    A["<b>1. Grill</b><br/>/grill-with-docs<br/>You describe it or link a ticket,<br/>the agent asks, you answer"] -->|"all questions answered"| B["<b>2. Build</b><br/>/to-feature<br/>writes the spec and tickets,<br/>starts builder sub-agents"]
-    B --> C["<b>3. Review loop</b><br/>review, then fix,<br/>up to 3 rounds"]
-    C -->|"clean review,<br/>green CI"| D["<b>4. PR ready</b><br/>you review<br/>and merge"]
-    D -->|"your comments"| C
+    A["<b>1. Grill</b><br/>/grill-with-docs<br/>describe it or link a ticket,<br/>answer the questions"] --> B["<b>2. Build</b><br/>/to-feature<br/>spec, tickets,<br/>builder sub-agents"]
+    B --> C["<b>3. Review loop</b><br/>review and fix,<br/>up to 3 rounds"]
+    C --> D["<b>4. PR ready</b><br/>you merge, or comment<br/>and it goes back to 3"]
 ```
 
 1. **Grill (`/grill-with-docs`).** You describe what you want, or link a ticket, and answer the agent's questions until you share one understanding and nothing is left assumed. As terms and decisions settle, it writes them to the project's glossary and decision records (ADRs). When you are done, it asks "Go ahead and build it?".
