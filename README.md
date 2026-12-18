@@ -12,35 +12,24 @@ It is generic on purpose: the skills and the engine's code name no company, pers
 
 ## How the workflow works
 
+You describe what you want, or link a ticket. The agent grills you until there is a spec, then one command builds it, and you only see the PR.
+
 ```mermaid
-flowchart TD
-    A["Idea or plan"] --> B["Grill the plan: grilling"]
-    B --> C["Go-ahead"]
-    C --> D["to-feature runs to-spec"]
-    D --> E["to-tickets writes PR tickets and build tickets"]
-    E --> F["dev-loop starts a background loop thread"]
-    F --> G["Builders run in parallel, one per build ticket"]
-    G --> H["Draft PR opens once the first build ticket is merged"]
-    H --> I["Review the whole PR"]
-    I --> J{"Clean review and green CI?"}
-    J -- "no, fix passes left (maxRounds)" --> K["Fix pass"]
-    K --> I
-    J -- "no, no fix passes left" --> N["Needs a person"]
-    J -- "yes" --> L["Hand-off: PR marked ready"]
-    L --> M["pr-watch watches the PR"]
-    M --> O["Person comments or says address the review"]
-    O --> K
-    L --> P["Person merges"]
+flowchart LR
+    A["You: describe it or link a ticket"] --> B["Grill: agent asks, you answer"]
+    B -->|"enough answers"| C["/to-feature: spec and tickets"]
+    C --> D["Builder sub-agents, in parallel"]
+    D --> E["Review, then fix: up to 3 rounds"]
+    E -->|"clean review, green CI"| F["PR ready: you review and merge"]
+    F -->|"your comments"| E
 ```
 
-1. **Grill the plan.** Start with the [`grilling`](skills/grilling/SKILL.md) skill. It interviews you round by round, with a recommended answer for every question, until nothing is left silently assumed. A project may wrap it with its own variant, for example one that also writes glossary and decision records.
-2. **Run `/to-feature`.** Once you give the go-ahead, [`to-feature`](skills/to-feature/SKILL.md) runs three skills in a row without stopping: [`to-spec`](skills/to-spec/SKILL.md) writes the spec from the conversation, [`to-tickets`](skills/to-tickets/SKILL.md) splits it into tickets, and [`dev-loop`](skills/dev-loop/SKILL.md) starts in a background **loop thread**. It only stops to ask where those skills say to (an open decision, an unclear release order).
-3. **Tickets.** A **PR ticket** stands for one pull request, reviewed and released as a unit. It holds **build tickets**: what one builder can build in one context window. Both can declare `Blocked by:` edges, which set release order (PR tickets) and build order (build tickets). A PR ticket with no build tickets is built directly.
-4. **Build.** The loop thread is a dispatcher: it never writes code. It starts one builder sub-agent for each build ticket that is ready, each in its own git worktree on its own branch. Tickets blocked by another wait for it (`Blocked by:`), and `maxParallel` in the config can cap how many run at once. A builder merges its work into the PR branch, runs the tests and pushes. The loop opens a draft PR once the first build ticket is merged. A PR ticket with no build tickets is built directly, and its builder opens the draft PR.
-5. **Review and fix, in up to three loops.** Once every build ticket is built, a reviewer runs the five-stage [`code-review`](skills/code-review/SKILL.md) on the whole PR, against every ticket's acceptance criteria. A review with blocking findings goes to a fixer, then to another review. That is one loop: one review, then one fix pass. There are at most three loops (`maxRounds`), and the last ends with a final check review. A clean review stops the loop early. If the final check still finds problems, the PR ticket goes to `needs-human`. A review that passes but leaves nits gets one extra pass for those nits, with no further review.
-6. **Hand-off.** A passing review plus green CI on the PR head hands the PR off: it is marked ready for review, its worktree is removed, and you get one message with the PR link. Merging is yours. The loop marks the ticket `done` when it sees the PR merged.
-7. **The watcher.** After hand-off, a quiet background command, `pr-watch`, polls the feature's PRs through the project's GitHub tool every `sweepMinutes` (15 by default). It prints nothing while nothing is new, so the loop is only woken when something changes: a comment or review, a push, CI, the PR's state (including closed or merged, which is how a ticket becomes `done`) or its mergeability. A simple comment becomes a fix pass (at most `maxFeedbackFixes` per PR), and the fixer replies to each comment it answered. Anything that is not a clear, local code change is raised to you, with a reply on the comment saying so.
-8. **Address the review.** Type `address the review` in the feature's thread to have the loop fix the pending comments on a handed-off PR (or one paused on a question) at once, from any person. It starts a new cycle with a fresh round cap: a fix, a review, then hand-off. `continue` resumes a stopped loop from the feature folder.
+1. **Grill.** You start with the [`grilling`](skills/grilling/SKILL.md) skill: say what you want, or link the ticket. It comes back with questions, each with a recommended answer, and you answer until nothing is left assumed. A project may wrap it with its own variant, for example one that also writes glossary and decision records.
+2. **`/to-feature`.** When you give the go-ahead, [`to-feature`](skills/to-feature/SKILL.md) runs without stopping: [`to-spec`](skills/to-spec/SKILL.md) writes the spec from the conversation, [`to-tickets`](skills/to-tickets/SKILL.md) splits it into tickets, and [`dev-loop`](skills/dev-loop/SKILL.md) starts in a background **loop thread**. A **PR ticket** is one pull request; it holds **build tickets**, each small enough for one builder. `Blocked by:` sets the order. It stops to ask only for an open decision or an unclear release order.
+3. **Build.** The loop thread is a dispatcher and never writes code. It starts a builder sub-agent for each ready build ticket, each in its own git worktree and branch; blocked tickets wait, and `maxParallel` can cap how many run at once. Builders merge into the PR branch and push, and the draft PR opens once the first build ticket is merged. A PR ticket with no build tickets is built directly by one builder.
+4. **Review loop.** Once everything is built, a reviewer runs the five-stage [`code-review`](skills/code-review/SKILL.md) on the whole PR. Blocking findings go to a fixer, then to another review. That is one round, and there are at most three (`maxRounds`). A clean review stops the loop early; if the last round still fails, the PR ticket goes to `needs-human`.
+5. **Hand-off.** A clean review and green CI mark the PR ready, and you get one message with the link. Merging is yours.
+6. **After hand-off.** `pr-watch`, a quiet background command, polls the PRs every `sweepMinutes` (15 by default) and wakes the loop only when something changes: a comment or review, a push, CI, or the PR being merged or closed. A simple comment becomes a fix pass (at most `maxFeedbackFixes` per PR), and the fixer replies to it. Anything bigger is raised to you. Type `address the review` to have the loop fix all pending comments at once, or `continue` to resume a stopped loop from the feature folder.
 
 ### Guardrails
 
