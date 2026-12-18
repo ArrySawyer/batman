@@ -1,6 +1,6 @@
 # batman
 
-Generic agent skills and a dev loop engine: grill a plan, then let agents build, review and hand off a PR for you to merge.
+Generic agent skills and a dev loop engine: grill a plan with `/grill-with-docs`, then `/to-feature` has agents build, review and hand off a PR for you to merge.
 
 ![Node 20+](https://img.shields.io/badge/node-20%2B-339933)
 ![No dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
@@ -12,7 +12,7 @@ Skills are small instruction files your coding agent follows. The dev loop is a 
 
 ## How the workflow works
 
-You describe what you want, or link a ticket. The agent grills you until there is a spec, then one command builds it, and you only see the PR.
+You describe what you want, or link a ticket. `/grill-with-docs` grills you until you agree on what to build, then `/to-feature` builds it, and you only see the PR.
 
 ```mermaid
 flowchart LR
