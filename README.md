@@ -1,4 +1,4 @@
-# batman
+# Batman
 
 Generic agent skills and a dev loop engine: grill a plan with `/grill-with-docs`, then `/to-feature` has agents build, review and hand off a PR for you to merge.
 
