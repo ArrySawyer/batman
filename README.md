@@ -16,16 +16,14 @@ You describe what you want, or link a ticket. The agent grills you until there i
 
 ```mermaid
 flowchart LR
-    A["You: describe it or link a ticket"] --> B["Grill: agent asks, you answer"]
-    B -->|"enough answers"| C["/to-feature: spec and tickets"]
-    C --> D["Builders: sub-agents in parallel"]
-    D --> E["Review and fix: up to 3 rounds"]
-    E -->|"clean review, green CI"| F["PR ready: you review and merge"]
-    F -->|"your comments"| E
+    A["<b>1. Grill</b><br/>/grilling, or your project's wrapper<br/>You describe it or link a ticket,<br/>the agent asks, you answer"] -->|"all questions answered"| B["<b>2. Build</b><br/>/to-feature<br/>writes the spec and tickets,<br/>starts builder sub-agents"]
+    B --> C["<b>3. Review loop</b><br/>review, then fix,<br/>up to 3 rounds"]
+    C -->|"clean review,<br/>green CI"| D["<b>4. PR ready</b><br/>you review<br/>and merge"]
+    D -->|"your comments"| C
 ```
 
-1. **Grill.** The [`grilling`](skills/grilling/SKILL.md) skill asks questions, each with a recommended answer, until nothing is left assumed. A project may wrap it with its own variant, for example one that also writes glossary and decision records.
-2. **`/to-feature`.** On your go-ahead it runs [`to-spec`](skills/to-spec/SKILL.md) (the spec), [`to-tickets`](skills/to-tickets/SKILL.md) (PR tickets, each holding build tickets, ordered by `Blocked by:`) and [`dev-loop`](skills/dev-loop/SKILL.md) (a background loop thread). It asks you only about an open decision or an unclear release order.
+1. **Grill (`/grilling`).** You describe what you want, or link a ticket. The skill [`grilling`](skills/grilling/SKILL.md) asks questions, each with a recommended answer, and you answer until you and the agent share one understanding and nothing is left assumed. A project may wrap it with its own variant (for example `/grill-with-docs`, which also records glossary terms and decisions as you go).
+2. **Build (`/to-feature`).** When the questions are answered, you give the go-ahead and run [`to-feature`](skills/to-feature/SKILL.md). It runs [`to-spec`](skills/to-spec/SKILL.md) (writes the spec from the grill), [`to-tickets`](skills/to-tickets/SKILL.md) (PR tickets, each holding build tickets, ordered by `Blocked by:`) and [`dev-loop`](skills/dev-loop/SKILL.md) (a background loop thread). It asks you only about an open decision or an unclear release order.
 3. **Build.** One builder sub-agent per unblocked build ticket, each in its own git worktree and branch (the optional `maxParallel` caps how many run at once). The draft PR opens once the first build ticket is merged into the PR branch.
 4. **Review loop.** A reviewer runs the five-stage [`code-review`](skills/code-review/SKILL.md) on the whole PR; blocking findings go to a fixer, then to another review. At most three rounds (`maxRounds`). If the last still fails, the ticket goes to `needs-human`.
 5. **Hand-off.** A clean review and green CI (or no CI after a grace period) mark the PR ready, and you get one message with the link. Merging is yours.
