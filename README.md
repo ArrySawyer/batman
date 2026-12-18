@@ -22,8 +22,8 @@ flowchart LR
     D -->|"your comments"| C
 ```
 
-1. **Grill (`/grilling`).** You describe what you want, or link a ticket. The skill [`grilling`](skills/grilling/SKILL.md) asks questions, each with a recommended answer, and you answer until you and the agent share one understanding and nothing is left assumed. A project may wrap it with its own variant (for example `/grill-with-docs`, which also records glossary terms and decisions as you go).
-2. **Build (`/to-feature`).** When the questions are answered, you give the go-ahead and run [`to-feature`](skills/to-feature/SKILL.md). It runs [`to-spec`](skills/to-spec/SKILL.md) (writes the spec from the grill), [`to-tickets`](skills/to-tickets/SKILL.md) (PR tickets, each holding build tickets, ordered by `Blocked by:`) and [`dev-loop`](skills/dev-loop/SKILL.md) (a background loop thread). It asks you only about an open decision or an unclear release order.
+1. **Grill.** You describe what you want, or link a ticket, and answer the agent's questions until you share one understanding and nothing is left assumed. You type your project's grill skill (for example `/grill-with-docs`, which also records glossary terms and decisions as you go); it is built on batman's generic [`grilling`](skills/grilling/SKILL.md).
+2. **Build (`/to-feature`).** When the questions are answered, you give the go-ahead and [`to-feature`](skills/to-feature/SKILL.md) takes over. It runs [`to-spec`](skills/to-spec/SKILL.md) (writes the spec from the grill), [`to-tickets`](skills/to-tickets/SKILL.md) (PR tickets, each holding build tickets, ordered by `Blocked by:`) and [`dev-loop`](skills/dev-loop/SKILL.md) (a background loop thread). It asks you only about an open decision or an unclear release order.
 3. **Build.** One builder sub-agent per unblocked build ticket, each in its own git worktree and branch (the optional `maxParallel` caps how many run at once). The draft PR opens once the first build ticket is merged into the PR branch.
 4. **Review loop.** A reviewer runs the five-stage [`code-review`](skills/code-review/SKILL.md) on the whole PR; blocking findings go to a fixer, then to another review. At most three rounds (`maxRounds`). If the last still fails, the ticket goes to `needs-human`.
 5. **Hand-off.** A clean review and green CI (or no CI after a grace period) mark the PR ready, and you get one message with the link. Merging is yours.
@@ -41,7 +41,7 @@ flowchart LR
 2. `bin/link-skills.sh` links the skills into your agent. Run it again after pulling; it prints only what it changes.
 3. In a project, run `/setup-agent-workflow` once. It asks where tickets live (local files by default), writes `docs/agents/issue-tracker.md` and adds a pointer to `AGENTS.md` or `CLAUDE.md`.
 4. Optional but needed for the dev loop on most setups: add `docs/agents/dev-loop.md` naming your agent's tools for starting sub-agents, messaging and GitHub access (see [`dev-loop/README.md`](dev-loop/README.md)).
-5. Ask your agent to grill you on what you want (or a linked ticket), then run `/to-feature`.
+5. Run your grill skill (`/grill-with-docs` in a project that has it, else `/grilling`) on what you want or a linked ticket, then `/to-feature`.
 6. Review and merge the PR, or comment on it and let the watcher pick the comments up.
 
 ## Use it with any agent
@@ -52,20 +52,23 @@ flowchart LR
 
 ## Skills
 
-| Stage | Skill | Use it to |
-| --- | --- | --- |
-| Plan | [`grilling`](skills/grilling/SKILL.md) | Stress-test a plan in rounds of questions |
-| | [`to-feature`](skills/to-feature/SKILL.md) | Go from a grilled plan to a built feature (`to-spec`, `to-tickets`, `dev-loop`) |
-| | [`to-spec`](skills/to-spec/SKILL.md) | Turn the conversation into `spec.md` |
-| | [`to-tickets`](skills/to-tickets/SKILL.md) | Split a spec into PR tickets and build tickets |
-| | [`prototype`](skills/prototype/SKILL.md) | Answer one design question with a throwaway prototype |
-| Build | [`dev-loop`](skills/dev-loop/SKILL.md) | Build tickets in parallel, review and fix each PR, hand off |
-| | [`tdd`](skills/tdd/SKILL.md) | Build or fix test-first |
-| | [`pr`](skills/pr/SKILL.md) | Title a PR and write its body and status comment |
-| Quality | [`code-review`](skills/code-review/SKILL.md) | Review a branch or PR in five stages, ending in PASS or FAIL |
-| | [`codebase-design`](skills/codebase-design/SKILL.md) | Design or deepen a module's interface |
-| Setup | [`setup-agent-workflow`](skills/setup-agent-workflow/SKILL.md) | Once per project: choose where tickets live |
-| | [`writing-for-agents`](skills/writing-for-agents/SKILL.md) | Write skills, `AGENTS.md` and docs that agents follow |
+You type two commands for a feature. Every other skill is used by those two, or by the agents they start, so you rarely call them yourself.
+
+**1. The grill: `/grill-with-docs`.** This is a project skill (batman ships the generic `grilling` it is built on, so a project can add its own, as in [How a project adds to it](#how-a-project-adds-to-it)). It runs the interview, and in a project it also records glossary terms and decisions as it goes.
+- [`grilling`](skills/grilling/SKILL.md): the interview itself. Questions in rounds, each with a recommended answer, until you share one understanding.
+
+**2. The build: `/to-feature`.** Runs these in order, without stopping:
+- [`to-spec`](skills/to-spec/SKILL.md): writes the spec from the grill.
+- [`to-tickets`](skills/to-tickets/SKILL.md): splits the spec into PR tickets and build tickets, with their order.
+- [`dev-loop`](skills/dev-loop/SKILL.md): builds the tickets with sub-agents, reviews and fixes each PR, then hands off. The agents it starts use:
+  - [`tdd`](skills/tdd/SKILL.md): builders work test-first. It consults [`codebase-design`](skills/codebase-design/SKILL.md) for module and interface vocabulary.
+  - [`code-review`](skills/code-review/SKILL.md): the reviewer's five-stage review (standards, spec, best practices, production, validation), ending in PASS or FAIL.
+  - [`pr`](skills/pr/SKILL.md): the PR title, body and the loop's status comment.
+
+**Typed directly, now and then:**
+- [`setup-agent-workflow`](skills/setup-agent-workflow/SKILL.md): once per project, to choose where tickets live.
+- [`prototype`](skills/prototype/SKILL.md): a throwaway prototype that answers one design question.
+- [`writing-for-agents`](skills/writing-for-agents/SKILL.md): when writing or editing skills, `AGENTS.md` and other docs that agents follow.
 
 ## How a project adds to it
 
