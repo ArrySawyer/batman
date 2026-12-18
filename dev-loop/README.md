@@ -131,7 +131,7 @@ The tracker half (`ticket`, `repo`, `blockers` without `head` and `prState`, `bu
 
 **One-shot fields** (`review`, `completed`, `mergedFrom`, `pushed`, `question`) describe only what happened since the last tick. Send them once and drop them; the state files carry everything the loop must remember. A `question` repeated after a person answered it is ignored (the state remembers the answered question's fingerprint), but don't rely on that: never resend it.
 
-Finding IDs are `<LETTERS>-<n>`: the `code-review` skill uses `STD`, `SPEC` and `BP`, and the loop adds `CI`; the parser accepts any prefix. `review` must be the reviewer's full text plus the head SHA it reviewed. A missing review after `completed: "review"`, a missing `head`, a `head` that is not the PR head, or text whose verdict block does not parse all count as an invalid review.
+Finding IDs are `<LETTERS>-<n>`: the `code-review` skill uses `STD`, `SPEC`, `BP` and `PROD`, and the loop adds `CI`; the parser accepts any prefix. `review` must be the reviewer's full text plus the head SHA it reviewed. A missing review after `completed: "review"`, a missing `head`, a `head` that is not the PR head, or text whose verdict block does not parse all count as an invalid review.
 
 SHAs match by prefix once both are at least 7 characters.
 
