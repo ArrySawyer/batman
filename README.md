@@ -1,6 +1,8 @@
-# batman
+# Batman
 
-Generic agent skills and a dev loop engine: grill a plan, then let agents build, review and hand off a PR for you to merge.
+Generic agent skills and a dev loop engine: grill a plan with `/grill-with-docs`, then `/to-feature` has agents build, review and hand off a PR for you to merge.
+
+*The name comes from the British Army: a batman was the soldier assigned to an officer as a personal assistant, through both world wars, taking care of everything so the officer could get on with the job. These agents do the same for you.*
 
 ![Node 20+](https://img.shields.io/badge/node-20%2B-339933)
 ![No dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
@@ -12,18 +14,17 @@ Skills are small instruction files your coding agent follows. The dev loop is a 
 
 ## How the workflow works
 
-You describe what you want, or link a ticket. The agent grills you until there is a spec, then one command builds it, and you only see the PR.
+You describe what you want, or link a ticket. `/grill-with-docs` grills you until you agree on what to build, then `/to-feature` builds it, and you only see the PR.
 
 ```mermaid
 flowchart LR
-    A["<b>1. Grill</b><br/>/grilling, or your project's wrapper<br/>You describe it or link a ticket,<br/>the agent asks, you answer"] -->|"all questions answered"| B["<b>2. Build</b><br/>/to-feature<br/>writes the spec and tickets,<br/>starts builder sub-agents"]
-    B --> C["<b>3. Review loop</b><br/>review, then fix,<br/>up to 3 rounds"]
-    C -->|"clean review,<br/>green CI"| D["<b>4. PR ready</b><br/>you review<br/>and merge"]
-    D -->|"your comments"| C
+    A["<b>1. Grill</b><br/>/grill-with-docs<br/>describe it or link a ticket,<br/>answer the questions"] --> B["<b>2. Build</b><br/>/to-feature<br/>spec, tickets,<br/>builder sub-agents"]
+    B --> C["<b>3. Review loop</b><br/>review and fix,<br/>up to 3 rounds"]
+    C --> D["<b>4. PR ready</b><br/>you merge, or comment<br/>and it goes back to 3"]
 ```
 
-1. **Grill.** You describe what you want, or link a ticket, and answer the agent's questions until you share one understanding and nothing is left assumed. You type your project's grill skill (for example `/grill-with-docs`, which also records glossary terms and decisions as you go); it is built on batman's generic [`grilling`](skills/grilling/SKILL.md).
-2. **Build (`/to-feature`).** When the questions are answered, you give the go-ahead and [`to-feature`](skills/to-feature/SKILL.md) takes over. It runs [`to-spec`](skills/to-spec/SKILL.md) (writes the spec from the grill), [`to-tickets`](skills/to-tickets/SKILL.md) (PR tickets, each holding build tickets, ordered by `Blocked by:`) and [`dev-loop`](skills/dev-loop/SKILL.md) (a background loop thread). It asks you only about an open decision or an unclear release order.
+1. **Grill (`/grill-with-docs`).** You describe what you want, or link a ticket, and answer the agent's questions until you share one understanding and nothing is left assumed. As terms and decisions settle, it writes them to the project's glossary and decision records (ADRs). When you are done, it asks "Go ahead and build it?".
+2. **Build (`/to-feature`).** On your yes, [`to-feature`](skills/to-feature/SKILL.md) takes over. It runs [`to-spec`](skills/to-spec/SKILL.md) (writes the spec from the grill), [`to-tickets`](skills/to-tickets/SKILL.md) (PR tickets, each holding build tickets, ordered by `Blocked by:`) and [`dev-loop`](skills/dev-loop/SKILL.md) (a background loop thread). It asks you only about an open decision or an unclear release order.
 3. **Build.** One builder sub-agent per unblocked build ticket, each in its own git worktree and branch (the optional `maxParallel` caps how many run at once). The draft PR opens once the first build ticket is merged into the PR branch.
 4. **Review loop.** A reviewer runs the five-stage [`code-review`](skills/code-review/SKILL.md) on the whole PR; blocking findings go to a fixer, then to another review. At most three rounds (`maxRounds`). If the last still fails, the ticket goes to `needs-human`.
 5. **Hand-off.** A clean review and green CI (or no CI after a grace period) mark the PR ready, and you get one message with the link. Merging is yours.
@@ -41,7 +42,7 @@ flowchart LR
 2. `bin/link-skills.sh` links the skills into your agent. Run it again after pulling; it prints only what it changes.
 3. In a project, run `/setup-agent-workflow` once. It asks where tickets live (local files by default), writes `docs/agents/issue-tracker.md` and adds a pointer to `AGENTS.md` or `CLAUDE.md`.
 4. Optional but needed for the dev loop on most setups: add `docs/agents/dev-loop.md` naming your agent's tools for starting sub-agents, messaging and GitHub access (see [`dev-loop/README.md`](dev-loop/README.md)).
-5. Run your grill skill (`/grill-with-docs` in a project that has it, else `/grilling`) on what you want or a linked ticket, then `/to-feature`.
+5. Run `/grill-with-docs` on what you want or a linked ticket, answer until you are done, then say yes to build it.
 6. Review and merge the PR, or comment on it and let the watcher pick the comments up.
 
 ## Use it with any agent
@@ -54,8 +55,9 @@ flowchart LR
 
 You type two commands for a feature. Every other skill is used by those two, or by the agents they start, so you rarely call them yourself.
 
-**1. The grill: `/grill-with-docs`.** This is a project skill (batman ships the generic `grilling` it is built on, so a project can add its own, as in [How a project adds to it](#how-a-project-adds-to-it)). It runs the interview, and in a project it also records glossary terms and decisions as it goes.
+**1. The grill: [`/grill-with-docs`](skills/grill-with-docs/SKILL.md).** Runs these together:
 - [`grilling`](skills/grilling/SKILL.md): the interview itself. Questions in rounds, each with a recommended answer, until you share one understanding.
+- [`domain-modeling`](skills/domain-modeling/SKILL.md): writes the glossary and ADRs as you go, by default under `docs/domain/` in the repo (a project can move them with `docs/agents/domain.md`).
 
 **2. The build: `/to-feature`.** Runs these in order, without stopping:
 - [`to-spec`](skills/to-spec/SKILL.md): writes the spec from the grill.
@@ -78,6 +80,7 @@ The skills read optional files in the project's `docs/agents/`, and do the plain
 - `pr.md`: the PR checklist, test command, title scopes and ticket links.
 - `dev-loop.md`: the tools and names behind each dev loop step (starting sub-agents, messaging, GitHub access, paths).
 - `prototype.md`: where prototypes go and how they are judged.
+- `domain.md`: where the glossary and ADRs live, when not `docs/domain/` in the repo (for example one tree for a workspace of several repos).
 
 A project's own skills live in its own repo. Pass their folder before this repo's to `bin/link-skills.sh`; the first folder wins a name clash: `bin/link-skills.sh <project>/.agents/skills <this repo>/skills`.
 
