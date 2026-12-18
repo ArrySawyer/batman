@@ -2,6 +2,8 @@
 
 Generic agent skills and a dev loop engine: grill a plan with `/grill-with-docs`, then `/to-feature` has agents build, review and hand off a PR for you to merge.
 
+*The name comes from the British Army: a batman was the soldier assigned to an officer as a personal assistant, through both world wars, taking care of everything so the officer could get on with the job. These agents do the same for you.*
+
 ![Node 20+](https://img.shields.io/badge/node-20%2B-339933)
 ![No dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
 ![Agent Skills format](https://img.shields.io/badge/skills-Agent%20Skills%20format-blue)
