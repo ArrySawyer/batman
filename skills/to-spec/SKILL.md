@@ -62,6 +62,10 @@ A list of testing decisions that were made. Include:
 - Which modules will be tested
 - Prior art for the tests (i.e. similar types of tests in the codebase)
 
+## To Confirm
+
+Everything the spec leaves to settle during the build: a fact not yet checked (where a setting lives, how the app is deployed, what the old code really does), or a choice put off. One `- [ ]` line each, saying what must be found out and where the answer goes. Write `- None` when there is nothing. Never leave such a point as a passing remark in another section: the review fails a PR while a line here is neither ticked nor settled in the PR.
+
 ## Out of Scope
 
 A description of the things that are out of scope for this spec.

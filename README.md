@@ -20,7 +20,7 @@ The generic, tool-agnostic part of our agent workflow: skills and the dev loop e
 | `to-tickets` | Splits a spec into PR tickets of build tickets, with blocking edges |
 | `dev-loop` | Builds a feature's tickets in parallel, then reviews and fixes each PR in up to three loops, then hands off |
 | `pr` | PR title, body (Checklist, Runtime behaviour, Evidence) and the dev loop's status comment |
-| `code-review` | Four-stage review ending in a PASS or FAIL verdict |
+| `code-review` | Five-stage review ending in a PASS or FAIL verdict |
 | `tdd` | Red-green test-driven development |
 | `codebase-design` | Deep-module vocabulary |
 | `prototype` | Throwaway prototype that answers one design question |

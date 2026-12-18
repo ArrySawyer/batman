@@ -1,16 +1,17 @@
 ---
 name: code-review
-description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) in four stages: Standards (repo rules, smells and consistency with neighbouring code), Spec (does the code match what the originating issue/spec asked for?), Best practices (idiomatic use of the language, framework and libraries, each finding cited), then a Validation pass that tries to disprove every finding. Runs the three reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
+description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) in five stages: Standards (repo rules, smells and consistency with neighbouring code), Spec (does the code match what the originating issue/spec asked for?), Best practices (idiomatic use of the language, framework and libraries, each finding cited), Production (will it run safely where it is deployed?), then a Validation pass that tries to disprove every finding. Runs the four reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
 ---
 
-Four-stage review of the diff between `HEAD` and a fixed point the user supplies:
+Five-stage review of the diff between `HEAD` and a fixed point the user supplies:
 
 - **Standards**: does the code conform to this repo's documented coding standards, avoid the baseline smells, and stay consistent with the code around it?
 - **Spec**: does the code faithfully implement the originating issue / spec?
 - **Best practices**: does the code use the language, framework and libraries idiomatically and currently, as their docs say?
-- **Validation pass**: not a reviewer. A separate agent tries to disprove every finding the three reviewers raised; refuted findings are dropped.
+- **Production**: will the change run safely where it is deployed: secrets, inherited behaviour, unbounded work, and rollout steps that match how the app is hosted?
+- **Validation pass**: not a reviewer. A separate agent tries to disprove every finding the four reviewers raised; refuted findings are dropped.
 
-The three reviewers run as **parallel sub-agents** so they don't pollute each other's context, then the validation pass runs, then this skill aggregates what survives.
+The four reviewers run as **parallel sub-agents** so they don't pollute each other's context, then the validation pass runs, then this skill aggregates what survives.
 
 The issue tracker should have been provided to you. If not, read `AGENTS.md` and `docs/agents/` at the project root.
 
@@ -24,7 +25,7 @@ Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main
 
 Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
 
-Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside three parallel sub-agents.
+Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside four parallel sub-agents.
 
 ### 2. Identify the spec source
 
@@ -61,9 +62,9 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 The Standards axis also checks **consistency with existing code**: the sub-agent opens sibling files in the same module or directory as each changed file and flags where the change departs from their conventions (naming, structure, error handling, test style, reuse of existing helpers). A departure is a judgement call like a smell, and a documented repo standard overrides it.
 
-### 4. Spawn the three reviewers in parallel
+### 4. Spawn the four reviewers in parallel
 
-Issue the three sub-agent calls together, in the foreground, and collect the reports they return. Sub-agents report findings only: each brief ends "Report findings only: no verdict, no PASS or FAIL, and no line starting with `VERDICT:`." Each brief also asks for every finding to carry its axis ID (`STD-n`, `SPEC-n`, `BP-n`), a `file:line`, and the quoted evidence. If your agent tool supports sub-agents, run them that way; otherwise do the three reviews yourself in sequence, using the same three prompts as your brief and keeping each review's findings separate.
+Issue the four sub-agent calls together, in the foreground, and collect the reports they return. Sub-agents report findings only: each brief ends "Report findings only: no verdict, no PASS or FAIL, and no line starting with `VERDICT:`." Each brief also asks for every finding to carry its axis ID (`STD-n`, `SPEC-n`, `BP-n`, `PROD-n`), a `file:line`, the quoted evidence, and an `Effect:` line: what a user, a caller or an operator would see go wrong because of it, or `Effect: none` when nothing would. The verdict classes a finding by that effect, never by its axis (step 7). If your agent tool supports sub-agents, run them that way; otherwise do the four reviews yourself in sequence, using the same four prompts as your brief and keeping each review's findings separate.
 
 **Standards sub-agent prompt** should include:
 
@@ -76,7 +77,7 @@ Issue the three sub-agent calls together, in the foreground, and collect the rep
 
 - The diff command and commit list.
 - The path or fetched contents of the spec.
-- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
+- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong; (d) every spec line that leaves something to settle later ('to be confirmed', 'decided during the build', an entry under To Confirm) which neither the diff nor the PR description settles; (e) when the spec asks to move, port or copy existing behaviour: list each behaviour the diff carries over from the old code, and report every one that would be a defect in newly written code (a wrong result, a missing limit, an unchecked input, a record shown that should be hidden). Matching the old code is never a reason to leave a finding out: say that it matches, and report it. Quote the spec line for each finding. Under 500 words."
 
 **Best practices sub-agent prompt** should include:
 
@@ -84,23 +85,32 @@ Issue the three sub-agent calls together, in the foreground, and collect the rep
 - The list of standards-source files from step 3.
 - The brief: "Check that the diff uses the language, framework and libraries idiomatically and currently (deprecated or removed APIs, misuse of an API, a documented better way to do the same thing). Every finding MUST quote either a rule in the repo's docs (file + the rule) or a passage from the official documentation of the library or framework (the passage and its URL or doc section); a finding with no citation is dropped, so do not report it. Do not duplicate Standards findings: the Standards reviewer owns the repo's rules and consistency with sibling code. Skip anything tooling enforces. Under 400 words."
 
+**Production sub-agent prompt** should include:
+
+- The diff command and commit list.
+- The PR description, when there is one, and the spec's rollout or configuration notes.
+- The files that say how the app is deployed and configured (deploy manifests, service descriptors, environment templates, error-tracker and logging config), found by searching the repo.
+- The brief: "Check how the change behaves once deployed. Report: (a) secrets or personal data that can reach logs, error reports or responses, such as a new header, parameter or environment variable the logging and error-tracking config does not scrub; (b) behaviour the new code inherits from a base class, middleware or shared config and should not have, or lacks and needs (authentication, timeouts, sessions, rate limits): open the parent and name what it adds; (c) work with no bound: a query, list, loop or payload whose size a caller controls, with no default, maximum or page size; (d) input a caller can send that raises an unhandled error; (e) rollout steps, in the PR description or the spec, that do not match how the app is deployed and configured in the files you read, or a new setting that is not declared where the repo declares its other settings; (f) two code paths that answer the same question with different rules, so their results can disagree. Open the files you cite: every finding quotes the line it rests on. Do not repeat Standards or Best practices findings. Under 500 words."
+
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
 ### 5. Validate
 
-Skip this step when the reviewers raised no findings. Otherwise, once the three reports are back, start one separate **validation** sub-agent. It is not a reviewer and must not invent findings. Its prompt includes:
+Skip this step when the reviewers raised no findings. Otherwise, once the four reports are back, start one separate **validation** sub-agent. It is not a reviewer and must not invent findings. Its prompt includes:
 
 - The diff command and commit list.
 - Every candidate finding in full: ID, `file:line`, text, and the evidence or citation the reviewer gave. Include previous findings that persist.
 - The brief: "Try to DISPROVE each finding. Read the cited code, check the claim is true, check it is not already handled elsewhere (callers, tests, config, a sibling file), and run it if that is cheap. Return one line per finding ID: `CONFIRMED` (you checked and it holds), `PLAUSIBLE` (you could not disprove it but could not fully confirm it), or `REFUTED` (the claim is false or already handled), with one sentence of evidence. Do not add findings, change IDs, or reword a finding. Report findings only: no verdict, no PASS or FAIL, and no line starting with `VERDICT:`."
 
-`REFUTED` findings are dropped: they appear nowhere in the report or the verdict. Only `CONFIRMED` and `PLAUSIBLE` findings go on. If your agent tool does not support sub-agents, do this pass yourself after the three reviews, as a deliberate attempt to prove each finding wrong.
+`REFUTED` findings are dropped: they appear nowhere in the report or the verdict. Only `CONFIRMED` and `PLAUSIBLE` findings go on. If your agent tool does not support sub-agents, do this pass yourself after the four reviews, as a deliberate attempt to prove each finding wrong.
 
 ### 6. Aggregate
 
-Present the three reports under `## Standards`, `## Spec` and `## Best practices` headings, verbatim or lightly cleaned, keeping only the findings that survived step 5 (mark each `CONFIRMED` or `PLAUSIBLE`). If a report contains a verdict or a `VERDICT:` line anyway, drop that line: the whole review has exactly one `VERDICT:` line, in the closing block, or the dev loop rejects it. Do **not** merge or rerank findings, because the axes are deliberately separate (see _Why separate axes_).
+Present the four reports under `## Standards`, `## Spec`, `## Best practices` and `## Production` headings, verbatim or lightly cleaned, keeping only the findings that survived step 5 (mark each `CONFIRMED` or `PLAUSIBLE`) and each finding's `Effect:` line. If a report contains a verdict or a `VERDICT:` line anyway, drop that line: the whole review has exactly one `VERDICT:` line, in the closing block, or the dev loop rejects it. Do **not** merge or rerank findings, because the axes are deliberately separate (see _Why separate axes_).
 
 Follow them with a one-line summary: total findings per axis, how many the validation pass refuted, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
+
+A review may also say what it checked and found sound. Each such claim names the `file:line` it was checked against, or the command that was run and its result; a claim with neither is left out. Never write that something holds because an earlier review said so.
 
 Then close with the verdict (step 7).
 
@@ -119,10 +129,12 @@ Nits:
 - [BP-1] <file:line>: <suggestion> (<doc URL or repo rule>)
 ```
 
-- **Blocking** findings: bugs, security problems, spec mismatches (missing, partial, wrong or unrequested behaviour), failing tests or CI. Everything else, including standards breaches and baseline smells, is a **Nit**. Classifying a finding is not reranking it: each stays under its axis above.
+- **Class each finding by its effect, not by its axis.** A finding is **Blocking** when its `Effect:` line names something a user, a caller or an operator would see go wrong: a wrong, stale or inconsistent result; an error or crash on input that can be sent; data or a secret shown, logged or returned where it should not be; a rollout that would fail as written; a spec mismatch (missing, partial, wrong or unrequested behaviour); a spec item left unsettled; failing tests or CI. It is Blocking whichever reviewer raised it and whatever it was raised as: a duplication smell whose two copies give different answers is Blocking, because of the different answers.
+- A finding with `Effect: none` is a **Nit**: naming, layout, comments, duplication that cannot change a result, test style. "The old code did the same" and "it cannot happen with today's data" do not make an effect a Nit; say so in the finding and keep it Blocking, so a person can decide to accept it.
+- Classifying a finding is not reranking it: each stays under its axis above.
 - `PASS` exactly when Blocking is empty. Write `- None` for an empty list; both lists are always present.
-- Only findings the validation pass left `CONFIRMED` or `PLAUSIBLE` appear. A Best practices finding is a Nit unless it is a bug or a security problem.
-- IDs are `STD-n` for the Standards axis, `SPEC-n` for the Spec axis and `BP-n` for the Best practices axis. When given a previous review's findings, a finding that persists keeps its ID; new findings take the next unused number.
+- Only findings the validation pass left `CONFIRMED` or `PLAUSIBLE` appear.
+- IDs are `STD-n` for the Standards axis, `SPEC-n` for the Spec axis, `BP-n` for the Best practices axis and `PROD-n` for the Production axis. When given a previous review's findings, a finding that persists keeps its ID; new findings take the next unused number.
 
 ## Why separate axes
 
@@ -131,5 +143,6 @@ A change can pass one axis and fail another:
 - Code that follows every standard but implements the wrong thing → **Standards pass, Spec fail.**
 - Code that does exactly what the issue asked but breaks the project's conventions → **Spec pass, Standards fail.**
 - Code that follows the repo's rules but uses a library against its own docs → **Standards pass, Best practices fail.**
+- Code that is correct on a developer's machine but leaks a key into the error tracker, or ships with rollout steps for the wrong host → **the first three pass, Production fail.**
 
 Reporting them separately stops one axis from masking another. The validation pass sits outside the axes: reviewers are tuned to find problems, so a second agent that only tries to refute them keeps false positives out of the verdict.
