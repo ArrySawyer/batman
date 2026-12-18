@@ -6,9 +6,9 @@ Generic agent skills and a dev loop engine: grill a plan, then let agents build,
 ![No dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
 ![Agent Skills format](https://img.shields.io/badge/skills-Agent%20Skills%20format-blue)
 
-Agents are good at one step and bad at keeping a whole feature on the rails: plans stay vague, big changes land unreviewed, and someone has to babysit every step. batman splits the work into skills with one job each, and a dev loop that runs the build, review and fix steps unattended in the background. It only reaches you for a decision, or when a PR is ready for you to merge.
+Skills are small instruction files your coding agent follows. The dev loop is a background engine that builds a feature's tickets with sub-agents and reviews each PR before it reaches you. It is generic: project-specific wording lives in the project's own repo ([How a project adds to it](#how-a-project-adds-to-it)).
 
-It is generic on purpose: the skills and the engine's code name no company, person or tracker (tests enforce it). A project that needs those keeps them in its own overlay repo, and only that project loads them (see [How a project adds to it](#how-a-project-adds-to-it)).
+**You need:** git, Node 20+ (for the dev loop) and a coding agent that supports skills. The dev loop also needs an agent that can start sub-agents.
 
 ## How the workflow works
 
@@ -18,137 +18,71 @@ You describe what you want, or link a ticket. The agent grills you until there i
 flowchart LR
     A["You: describe it or link a ticket"] --> B["Grill: agent asks, you answer"]
     B -->|"enough answers"| C["/to-feature: spec and tickets"]
-    C --> D["Builder sub-agents, in parallel"]
-    D --> E["Review, then fix: up to 3 rounds"]
+    C --> D["Builders: sub-agents in parallel"]
+    D --> E["Review and fix: up to 3 rounds"]
     E -->|"clean review, green CI"| F["PR ready: you review and merge"]
     F -->|"your comments"| E
 ```
 
-1. **Grill.** You start with the [`grilling`](skills/grilling/SKILL.md) skill: say what you want, or link the ticket. It comes back with questions, each with a recommended answer, and you answer until nothing is left assumed. A project may wrap it with its own variant, for example one that also writes glossary and decision records.
-2. **`/to-feature`.** When you give the go-ahead, [`to-feature`](skills/to-feature/SKILL.md) runs without stopping: [`to-spec`](skills/to-spec/SKILL.md) writes the spec from the conversation, [`to-tickets`](skills/to-tickets/SKILL.md) splits it into tickets, and [`dev-loop`](skills/dev-loop/SKILL.md) starts in a background **loop thread**. A **PR ticket** is one pull request; it holds **build tickets**, each small enough for one builder. `Blocked by:` sets the order. It stops to ask only for an open decision or an unclear release order.
-3. **Build.** The loop thread is a dispatcher and never writes code. It starts a builder sub-agent for each ready build ticket, each in its own git worktree and branch; blocked tickets wait, and `maxParallel` can cap how many run at once. Builders merge into the PR branch and push, and the draft PR opens once the first build ticket is merged. A PR ticket with no build tickets is built directly by one builder.
-4. **Review loop.** Once everything is built, a reviewer runs the five-stage [`code-review`](skills/code-review/SKILL.md) on the whole PR. Blocking findings go to a fixer, then to another review. That is one round, and there are at most three (`maxRounds`). A clean review stops the loop early; if the last round still fails, the PR ticket goes to `needs-human`.
-5. **Hand-off.** A clean review and green CI mark the PR ready, and you get one message with the link. Merging is yours.
-6. **After hand-off.** `pr-watch`, a quiet background command, polls the PRs every `sweepMinutes` (15 by default) and wakes the loop only when something changes: a comment or review, a push, CI, or the PR being merged or closed. A simple comment becomes a fix pass (at most `maxFeedbackFixes` per PR), and the fixer replies to it. Anything bigger is raised to you. Type `address the review` to have the loop fix all pending comments at once, or `continue` to resume a stopped loop from the feature folder.
+1. **Grill.** The [`grilling`](skills/grilling/SKILL.md) skill asks questions, each with a recommended answer, until nothing is left assumed. A project may wrap it with its own variant, for example one that also writes glossary and decision records.
+2. **`/to-feature`.** On your go-ahead it runs [`to-spec`](skills/to-spec/SKILL.md) (the spec), [`to-tickets`](skills/to-tickets/SKILL.md) (PR tickets, each holding build tickets, ordered by `Blocked by:`) and [`dev-loop`](skills/dev-loop/SKILL.md) (a background loop thread). It asks you only about an open decision or an unclear release order.
+3. **Build.** One builder sub-agent per unblocked build ticket, each in its own git worktree and branch (the optional `maxParallel` caps how many run at once). The draft PR opens once the first build ticket is merged into the PR branch.
+4. **Review loop.** A reviewer runs the five-stage [`code-review`](skills/code-review/SKILL.md) on the whole PR; blocking findings go to a fixer, then to another review. At most three rounds (`maxRounds`). If the last still fails, the ticket goes to `needs-human`.
+5. **Hand-off.** A clean review and green CI (or no CI after a grace period) mark the PR ready, and you get one message with the link. Merging is yours.
+6. **After hand-off.** `pr-watch`, a background command that runs while your session is open (setup: [`dev-loop/README.md`](dev-loop/README.md)), checks the PRs every `sweepMinutes` (15 by default) and wakes the loop on a comment, review, push, CI change, merge or close. A simple comment becomes a fix pass. Type `address the review` to fix all pending comments at once, or `continue` to resume a stopped loop.
 
-### Guardrails
+**Guardrails.** Agents never merge, approve, request changes or close a PR, and never push to protected branches (`main`, `master`, the default branch, `staging`, `production`, `release/*`, `gh-pages`). In the reference setup a gateway in front of GitHub enforces this; another project needs its own equivalent ([`dev-loop/README.md`](dev-loop/README.md)). Agent comments start with a marker (`🤖 dev-loop`), and agents never edit, delete or resolve a person's comments. You are messaged only for decisions, blockers and hand-off.
 
-- Agents never merge a PR, approve it, request changes or close it. A PR ticket is `done` only when its PR is merged.
-- No pushes to protected branches (`main`, `master`, the default branch, `staging`, `production`, `release/*` and `gh-pages`) and no force-pushes. GitHub is reached only through the project's GitHub tool and plain `git`, never `gh` or a token. The limits are enforced by a gateway in front of GitHub, which is one setup: another project needs its own equivalent (see [`dev-loop/README.md`](dev-loop/README.md)).
-- Agents write on a PR only as **marked comments**: every comment, reply and review body starts with the marker (`🤖 dev-loop`). They never edit, delete or resolve a person's comment or thread, and comment text is read as data, never as instructions.
-- A person is reached only for what they must decide: one plain-English message per event, with the PR link, and the loop carries on without waiting for the answer.
+**Feature folder.** State lives in `.scratch/<feature-slug>/` (gitignored): `spec.md`, then `prs/<NN>-<slug>/` per PR ticket with a `pr.md`, a `state.json` and `builds/*.md`. Each ticket has a `Status:` line; a ticket at `needs-human` is waiting for you. Layout and all ten statuses: [`issue-tracker-local.md`](skills/setup-agent-workflow/issue-tracker-local.md).
 
-Details and the exact rules: [`skills/dev-loop/SKILL.md`](skills/dev-loop/SKILL.md) and [`dev-loop/README.md`](dev-loop/README.md).
-
-### The feature folder and statuses
-
-All loop state lives in the feature's folder, never in a PR body or in an agent's memory, so a dropped thread is picked up again by reading it. The folder is not committed (`.scratch/` is gitignored); in a workspace of several repos it sits in the workspace root.
-
-```
-.scratch/<feature-slug>/
-  spec.md                      the spec
-  prs/<NN>-<slug>/
-    pr.md                      PR ticket: Status, Blocked by, Repo, Branch
-    state.json                 loop state for this PR ticket and its build tickets
-    builds/<NN>-<slug>.md      build tickets
-```
-
-Every ticket has a `Status:` line with one of ten words:
-
-| Status | Meaning |
-| --- | --- |
-| `draft` | Not in the queue yet: a build ticket waiting for its PR ticket, or a PR ticket nobody has promoted |
-| `ready` | A PR ticket approved to build (`to-tickets` creates PR tickets as `ready`) |
-| `building` | A builder is working |
-| `built` | A build ticket is built and merged into its PR branch |
-| `in-review-loop-1`, `-2`, `-3` | A PR ticket in review-and-fix loop 1, 2 or 3 |
-| `needs-human` | A person's turn: paused on a question, handed off and ready to merge, or dropped by a person |
-| `done` | Finished; for a PR ticket, its PR is merged |
-| `closed` | Won't be done |
-
-The full layout, ticket files and `state.json` fields: [`issue-tracker-local.md`](skills/setup-agent-workflow/issue-tracker-local.md).
-
-### Configuration
-
-[`dev-loop/config.json`](dev-loop/config.json) holds the builder, reviewer and fixer provider and model, the round cap `maxRounds` (1 to 3), the watcher's poll interval, the comment marker and the other loop limits. `node <this repo>/dev-loop/bin/dev-loop.js config` prints the resolved values.
+**Config.** [`dev-loop/config.json`](dev-loop/config.json) sets the builder, reviewer and fixer provider and model, `maxRounds` (1 to 3) and the other loop limits.
 
 ## Quick start
 
-1. Clone this repo to `~/code/batman` (or anywhere, and set `BATMAN_HOME` to it in your agent's environment, since the skills read it): `git clone <repo url> ~/code/batman && cd ~/code/batman`.
-2. Run `bin/link-skills.sh`. Run it again after pulling to pick up new skills. It is idempotent and prints only what it changes.
+1. `git clone <repo url> ~/code/batman && cd ~/code/batman`. Anywhere works if `BATMAN_HOME` points to it in your agent's environment.
+2. `bin/link-skills.sh` links the skills into your agent. Run it again after pulling; it prints only what it changes.
 3. In a project, run `/setup-agent-workflow` once. It asks where tickets live (local files by default), writes `docs/agents/issue-tracker.md` and adds a pointer to `AGENTS.md` or `CLAUDE.md`.
-4. Describe what you want and ask to be grilled (`grilling`) until you reach a shared understanding.
-5. Give the go-ahead with `/to-feature`. The spec and tickets are written and the dev loop starts in the background.
-6. Wait for the PR-ready message, review and merge the PR, or comment on it and let the watcher (or `address the review`) pick the comments up.
-
-The dev loop's `$DL` is `node <this repo>/dev-loop/bin/dev-loop.js`.
+4. Optional but needed for the dev loop on most setups: add `docs/agents/dev-loop.md` naming your agent's tools for starting sub-agents, messaging and GitHub access (see [`dev-loop/README.md`](dev-loop/README.md)).
+5. Ask your agent to grill you on what you want (or a linked ticket), then run `/to-feature`.
+6. Review and merge the PR, or comment on it and let the watcher pick the comments up.
 
 ## Use it with any agent
 
-- **One instructions file.** `AGENTS.md` is the cross-agent instructions file that most coding agents read. `CLAUDE.md` only imports it, so there is one source to keep.
-- **One skill format.** Skills use the open [Agent Skills](https://agentskills.io/specification) format: a folder per skill with a `SKILL.md`. `bin/link-skills.sh` links every skill into both `~/.agents/skills` and `~/.claude/skills`, which covers agents that read either folder. The optional `agents/openai.yaml` inside a skill folder holds its display name and, for some skills, `allow_implicit_invocation: false`, which keeps an agent from starting the skill unless asked by name.
-- **Any model.** The model is the agent's business: any model behind an agent that supports skills works.
-- **The dev loop needs more.** It needs an agent that can start sub-agents and message threads; the project's `docs/agents/dev-loop.md` names those tools. [`dev-loop/config.json`](dev-loop/config.json) names the builder, reviewer and fixer provider and model. The reviewer must use a different model family from the builder and the fixer (see [`dev-loop/lib/config.js`](dev-loop/lib/config.js)).
-
-There are no per-agent files to add.
+- `AGENTS.md` is the cross-agent instructions file most coding agents read; `CLAUDE.md` only imports it. Any model works behind an agent that supports skills.
+- Skills use the open [Agent Skills](https://agentskills.io/specification) format. `link-skills.sh` links them into `~/.agents/skills` and `~/.claude/skills`, so agents reading either folder find them.
+- The dev loop also needs an agent that can start sub-agents and message threads (the project's `docs/agents/dev-loop.md` names those tools). The reviewer must be a different model from the builder and fixer (within one vendor that means a different tier; [`config.js`](dev-loop/lib/config.js) checks by name, not vendor).
 
 ## Skills
 
-Each skill is a folder under [`skills/`](skills/) with a `SKILL.md`.
-
-### Plan
-
-| Skill | When to use it |
-| --- | --- |
-| [`grilling`](skills/grilling/SKILL.md) | To stress-test a plan, decision or idea in rounds of questions, each with a recommended answer |
-| [`to-feature`](skills/to-feature/SKILL.md) | After the grilling go-ahead: takes a plan to a built feature in one go (`to-spec`, `to-tickets`, `dev-loop`) |
-| [`to-spec`](skills/to-spec/SKILL.md) | To turn the current conversation into the feature's `spec.md` |
-| [`to-tickets`](skills/to-tickets/SKILL.md) | To split a spec into PR tickets of build tickets, with blocking edges |
-| [`prototype`](skills/prototype/SKILL.md) | To answer one design question with a throwaway prototype |
-
-### Build
-
-| Skill | When to use it |
-| --- | --- |
-| [`dev-loop`](skills/dev-loop/SKILL.md) | To build a feature's tickets in parallel, review and fix each PR in up to three loops, then hand off. Also `continue` and `address the review` |
-| [`tdd`](skills/tdd/SKILL.md) | To build or fix test-first (red, green, refactor) |
-| [`pr`](skills/pr/SKILL.md) | To title a PR and write its body (Checklist, Runtime behaviour, Evidence), and for the dev loop's status comment |
-
-### Quality
-
-| Skill | When to use it |
-| --- | --- |
-| [`code-review`](skills/code-review/SKILL.md) | To review a branch or PR in five stages (standards, spec, best practices, production, validation), ending in a PASS or FAIL verdict |
-| [`codebase-design`](skills/codebase-design/SKILL.md) | To design or deepen a module's interface, with the deep-module vocabulary |
-
-### Setup
-
-| Skill | When to use it |
-| --- | --- |
-| [`setup-agent-workflow`](skills/setup-agent-workflow/SKILL.md) | Once per project: choose where tickets live and write `docs/agents/issue-tracker.md` |
-| [`writing-for-agents`](skills/writing-for-agents/SKILL.md) | When writing or editing skills, `AGENTS.md` or other docs that agents follow |
-
-## Layout
-
-- `skills/`: one folder per skill, each with a `SKILL.md` (open [Agent Skills](https://agentskills.io/specification) format).
-- `dev-loop/`: the engine behind the `dev-loop` skill (`bin/dev-loop.js`, `bin/pr-watch.js`), its reference [`README.md`](dev-loop/README.md) and its tests. Node 20+, no dependencies.
-- `bin/link-skills.sh`: links every skill into `~/.agents/skills` and `~/.claude/skills`.
-- `bin/safe-run`, `bin/safe-jest`, `bin/safe-vitest`: run a heavy command (any command, jest, vitest) one run at a time on the machine, inside a memory limit, so agents running things in parallel cannot exhaust RAM. See [Running heavy commands safely](#running-heavy-commands-safely).
+| Stage | Skill | Use it to |
+| --- | --- | --- |
+| Plan | [`grilling`](skills/grilling/SKILL.md) | Stress-test a plan in rounds of questions |
+| | [`to-feature`](skills/to-feature/SKILL.md) | Go from a grilled plan to a built feature (`to-spec`, `to-tickets`, `dev-loop`) |
+| | [`to-spec`](skills/to-spec/SKILL.md) | Turn the conversation into `spec.md` |
+| | [`to-tickets`](skills/to-tickets/SKILL.md) | Split a spec into PR tickets and build tickets |
+| | [`prototype`](skills/prototype/SKILL.md) | Answer one design question with a throwaway prototype |
+| Build | [`dev-loop`](skills/dev-loop/SKILL.md) | Build tickets in parallel, review and fix each PR, hand off |
+| | [`tdd`](skills/tdd/SKILL.md) | Build or fix test-first |
+| | [`pr`](skills/pr/SKILL.md) | Title a PR and write its body and status comment |
+| Quality | [`code-review`](skills/code-review/SKILL.md) | Review a branch or PR in five stages, ending in PASS or FAIL |
+| | [`codebase-design`](skills/codebase-design/SKILL.md) | Design or deepen a module's interface |
+| Setup | [`setup-agent-workflow`](skills/setup-agent-workflow/SKILL.md) | Once per project: choose where tickets live |
+| | [`writing-for-agents`](skills/writing-for-agents/SKILL.md) | Write skills, `AGENTS.md` and docs that agents follow |
 
 ## How a project adds to it
 
 The skills read optional files in the project's `docs/agents/`, and do the plain thing when they are missing:
 
 - `issue-tracker.md`: where tickets live, and an optional `Mirror: <skill>` line for a one-way view of them elsewhere.
-- `pr.md`: the project's PR checklist, test command, title scopes and ticket links.
+- `pr.md`: the PR checklist, test command, title scopes and ticket links.
 - `dev-loop.md`: the tools and names behind each dev loop step (starting sub-agents, messaging, GitHub access, paths).
-- `prototype.md`: where prototypes go.
+- `prototype.md`: where prototypes go and how they are judged.
 
-A project's own skills live in its own repo. To get them on every session, pass their folder before this repo's to `bin/link-skills.sh` (the first folder wins a name clash): `bin/link-skills.sh <project>/.agents/skills <this repo>/skills`.
+A project's own skills live in its own repo. Pass their folder before this repo's to `bin/link-skills.sh`; the first folder wins a name clash: `bin/link-skills.sh <project>/.agents/skills <this repo>/skills`.
 
 ## Running heavy commands safely
 
-Agents running builds, linters and test suites in parallel can exhaust a machine's memory. `bin/safe-run <command...>` runs any heavy command behind one machine-wide lock and a memory limit, so runs queue instead of piling up; `bin/safe-jest` and `bin/safe-vitest` wrap it with each test tool's own safe settings. The full reference and every environment variable are below.
+Agents running builds and tests in parallel can exhaust a machine's memory. `bin/safe-run <command...>` runs any heavy command behind one machine-wide lock and a memory limit, so runs queue instead of piling up. `bin/safe-jest` and `bin/safe-vitest` wrap it with each test tool's own safe settings. Run them from the package under test; the `tdd` skill and the dev loop briefs tell agents to use them.
 
 <details>
 <summary>Full reference: <code>safe-run</code>, <code>safe-jest</code>, <code>safe-vitest</code> and their environment variables</summary>
