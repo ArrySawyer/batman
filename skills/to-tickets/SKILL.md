@@ -11,7 +11,7 @@ Break a plan, spec, or conversation into **tickets** under the **specification**
 - **Build tickets**: tracer bullets, each a narrow but complete path through every layer, and each what one agent builds in one context window.
 - **PR tickets**: groups of build tickets that ship as **one pull request**, pushed, reviewed and released as a unit. Build tickets sit under their PR ticket; PR tickets sit under the feature. A PR ticket whose work fits one build ticket needs no build ticket under it: it is built directly as its own unit (still a PR ticket, not a build ticket).
 
-Each ticket declares the tickets that **block** it. If `docs/domain/` exists, `docs/domain/GLOSSARY-MAP.md` has the ticket vocabulary.
+Each ticket declares the tickets that **block** it. If the project keeps a glossary (`docs/domain/GLOSSARY.md`, or a `GLOSSARY-MAP.md` in a workspace of several repos; see the `domain-modeling` skill), use its terms for the tickets.
 
 ## Process
 
