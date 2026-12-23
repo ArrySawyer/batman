@@ -26,7 +26,7 @@ flowchart LR
 1. **Grill (`/grill-with-docs`).** You describe what you want, or link a ticket, and answer the agent's questions until you share one understanding and nothing is left assumed. As terms and decisions settle, it writes them to the project's glossary and decision records (ADRs). When you are done, it asks "Go ahead and build it?".
 2. **Build (`/to-feature`).** On your yes, [`to-feature`](skills/to-feature/SKILL.md) takes over. It runs [`to-spec`](skills/to-spec/SKILL.md) (writes the spec from the grill), [`to-tickets`](skills/to-tickets/SKILL.md) (PR tickets, each holding build tickets, ordered by `Blocked by:`) and [`dev-loop`](skills/dev-loop/SKILL.md) (a background loop thread). It asks you only about an open decision or an unclear release order.
 3. **Build.** One builder sub-agent per unblocked build ticket, each in its own git worktree and branch (the optional `maxParallel` caps how many run at once). The draft PR opens once the first build ticket is merged into the PR branch.
-4. **Review loop.** A reviewer runs the five-stage [`code-review`](skills/code-review/SKILL.md) on the whole PR; blocking findings go to a fixer, then to another review. At most three rounds (`maxRounds`). If the last still fails, the ticket goes to `needs-human`.
+4. **Review loop.** A reviewer runs the six-stage [`code-review`](skills/code-review/SKILL.md) on the whole PR; blocking findings go to a fixer, then to another review. At most three rounds (`maxRounds`). If the last still fails, the ticket goes to `needs-human`.
 5. **Hand-off.** A clean review and green CI (or no CI after a grace period) mark the PR ready, and you get one message with the link. Merging is yours.
 6. **After hand-off.** `pr-watch`, a background command that runs while your session is open (setup: [`dev-loop/README.md`](dev-loop/README.md)), checks the PRs every `sweepMinutes` (15 by default) and wakes the loop on a comment, review, push, CI change, merge or close. A simple comment becomes a fix pass. Type `address the review` to fix all pending comments at once, or `continue` to resume a stopped loop.
 
@@ -34,7 +34,7 @@ flowchart LR
 
 **Feature folder.** State lives in `.scratch/<feature-slug>/` (gitignored): `spec.md`, then `prs/<NN>-<slug>/` per PR ticket with a `pr.md`, a `state.json` and `builds/*.md`. Each ticket has a `Status:` line; a ticket at `needs-human` is waiting for you. Layout and all ten statuses: [`issue-tracker-local.md`](skills/setup-agent-workflow/issue-tracker-local.md).
 
-**Config.** [`dev-loop/config.json`](dev-loop/config.json) sets the builder, reviewer and fixer provider and model, `maxRounds` (1 to 3) and the other loop limits.
+**Config.** [`dev-loop/config.json`](dev-loop/config.json) sets the builder, reviewer, specialist and fixer provider and model (`specialist` runs the Standards, Spec, Best practices and Production reviews), `maxRounds` (1 to 3) and the other loop limits.
 
 ## Quick start
 
@@ -64,7 +64,7 @@ You type two commands for a feature. Every other skill is used by those two, or 
 - [`to-tickets`](skills/to-tickets/SKILL.md): splits the spec into PR tickets and build tickets, with their order.
 - [`dev-loop`](skills/dev-loop/SKILL.md): builds the tickets with sub-agents, reviews and fixes each PR, then hands off. The agents it starts use:
   - [`tdd`](skills/tdd/SKILL.md): builders work test-first. It consults [`codebase-design`](skills/codebase-design/SKILL.md) for module and interface vocabulary.
-  - [`code-review`](skills/code-review/SKILL.md): the reviewer's five-stage review (standards, spec, best practices, production, validation), ending in PASS or FAIL.
+  - [`code-review`](skills/code-review/SKILL.md): the reviewer's six-stage review (standards, spec, best practices, production, overall, validation), ending in PASS or FAIL.
   - [`pr`](skills/pr/SKILL.md): the PR title, body and the loop's status comment.
 
 **Typed directly, now and then:**

@@ -66,6 +66,8 @@ export function validateConfig(raw) {
       throw new InputError(`config.reviewer must use a different model from config.${name}, whatever the provider`);
     }
   }
+  // The review's four single-subject sub-agents. Unset, they run on the reviewer's model; this one may match the builder's.
+  const specialist = raw.specialist ? agentSpec(raw.specialist, 'specialist') : reviewer;
   const maxRounds = positiveInt(raw.maxRounds ?? 3, 'maxRounds');
   if (maxRounds > MAX_LOOPS) {
     throw new InputError(`config.maxRounds must be at most ${MAX_LOOPS}: there are only ${MAX_LOOPS} review loops to show`);
@@ -73,6 +75,7 @@ export function validateConfig(raw) {
   return {
     builder,
     reviewer,
+    specialist,
     fixer,
     maxRounds,
     maxParallel: raw.maxParallel == null ? null : positiveInt(raw.maxParallel, 'maxParallel'),

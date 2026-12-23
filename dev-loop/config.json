@@ -1,7 +1,8 @@
 {
-  "builder": { "provider": "claudeAgent", "model": "claude-sonnet-5-5" },
-  "reviewer": { "provider": "claudeAgent", "model": "claude-opus-5-5" },
-  "fixer": { "provider": "claudeAgent", "model": "claude-sonnet-5-5" },
+  "builder": { "provider": "claudeAgent", "model": "claude-sonnet-5-6" },
+  "reviewer": { "provider": "claudeAgent", "model": "claude-opus-5-6" },
+  "specialist": { "provider": "claudeAgent", "model": "claude-sonnet-5-6" },
+  "fixer": { "provider": "claudeAgent", "model": "claude-sonnet-5-6" },
   "maxRounds": 3,
   "ciGraceMinutes": 10,
   "ciPendingMinutes": 30,

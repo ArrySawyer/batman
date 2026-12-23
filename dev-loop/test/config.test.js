@@ -10,9 +10,10 @@ test('the shipped config is valid, caps at 3 rounds, has no parallelism cap, and
   assert.equal(config.maxRounds, 3);
   assert.equal(config.minRounds, undefined, 'no floor: a clean review stops the loop, maxRounds caps the fix passes');
   assert.equal(config.maxParallel, null);
-  assert.equal(config.builder.model, 'claude-sonnet-5-5');
-  assert.equal(config.reviewer.model, 'claude-opus-5-5');
-  assert.equal(config.fixer.model, 'claude-sonnet-5-5');
+  assert.equal(config.builder.model, 'claude-sonnet-5-6');
+  assert.equal(config.reviewer.model, 'claude-opus-5-6');
+  assert.equal(config.specialist.model, 'claude-sonnet-5-6');
+  assert.equal(config.fixer.model, 'claude-sonnet-5-6');
   assert.equal(config.ciGraceMinutes, 10);
   assert.equal(config.ciRerun, false, 'off until the gateway offers a re-run (T-7109)');
   assert.equal(config.agentMarker, '🤖 dev-loop');
@@ -29,6 +30,7 @@ test('defaults rounds, CI grace and fixer, and leaves parallelism uncapped', () 
   assert.deepEqual(validateConfig({ builder, reviewer }), {
     builder,
     reviewer,
+    specialist: reviewer,
     fixer: builder,
     maxRounds: 3,
     maxParallel: null,
@@ -51,15 +53,15 @@ test('rejects a reviewer on the same model as the builder or the fixer, whatever
 });
 
 test('compares model families, not raw names: suffixes and aliases count as the same model', () => {
-  assert.equal(modelFamily('claude-opus-5-5[1m]'), 'claude-opus');
+  assert.equal(modelFamily('claude-opus-5-6[1m]'), 'claude-opus');
   assert.equal(modelFamily('opus'), 'claude-opus');
   assert.equal(modelFamily('Claude-Sonnet-5-5'), 'claude-sonnet');
   assert.equal(modelFamily('gpt-5[high]'), 'gpt-5');
-  for (const model of ['claude-opus-5-5[1m]', 'opus', 'claude-opus-4-1']) {
-    assert.throws(() => validateConfig({ builder: { model: 'claude-opus-5-5' }, reviewer: { model } }), /different model/, model);
+  for (const model of ['claude-opus-5-6[1m]', 'opus', 'claude-opus-4-1']) {
+    assert.throws(() => validateConfig({ builder: { model: 'claude-opus-5-6' }, reviewer: { model } }), /different model/, model);
   }
-  assert.throws(() => validateConfig({ builder: { model: 'fable' }, reviewer: { model: 'claude-sonnet-5-5' }, fixer: { model: 'sonnet[1m]' } }), /config\.fixer/);
-  assert.doesNotThrow(() => validateConfig({ builder: { model: 'claude-opus-5-5' }, reviewer: { model: 'claude-fable-5-1' } }));
+  assert.throws(() => validateConfig({ builder: { model: 'fable' }, reviewer: { model: 'claude-sonnet-5-6' }, fixer: { model: 'sonnet[1m]' } }), /config\.fixer/);
+  assert.doesNotThrow(() => validateConfig({ builder: { model: 'claude-opus-5-6' }, reviewer: { model: 'claude-fable-5-1' } }));
 });
 
 test('rejects bad numbers and missing models', () => {
@@ -112,4 +114,11 @@ test('sweepMinutes defaults to 15 and is a whole number of minutes from 1 to 60 
     assert.throws(() => validateConfig({ builder, reviewer, sweepMinutes }), /sweepMinutes/);
   }
   assert.equal(validateConfig({ builder, reviewer, sweepMinutes: null }).sweepMinutes, 15, 'null falls back to the default, like the other optional keys');
+});
+
+test('the specialist reviewers default to the reviewer, and may share the builder model', () => {
+  const base = { builder: { model: 'sonnet' }, reviewer: { model: 'opus' } };
+  assert.equal(validateConfig(base).specialist.model, 'opus');
+  assert.equal(validateConfig({ ...base, specialist: { model: 'sonnet' } }).specialist.model, 'sonnet');
+  assert.throws(() => validateConfig({ ...base, specialist: {} }), /config\.specialist\.model/);
 });

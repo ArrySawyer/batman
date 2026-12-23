@@ -44,7 +44,7 @@ Give each build ticket its **blocking edges**: the other build tickets that must
 
 ### 4. Group the build tickets into PR tickets
 
-Decide which build tickets ship together as one PR. This is your call, not the user's. Each **PR ticket** is one repo and one branch, reviewed (up to three loops (`maxRounds` fix passes, each followed by a review; the last loop ends with a final check review; if that still finds problems the PR ticket goes to `needs-human`)) and released as one unit: group build tickets that make sense to review and release together, and split where a reviewer or a release would want a seam. There is no PR size cap; keep each PR reviewable in one sitting.
+Decide which build tickets ship together as one PR. This is your call, not the user's. Each **PR ticket** is one repo and one branch, reviewed (up to three loops (`maxRounds` fix passes, each followed by a review; the last loop ends with a final check review; if that still finds problems the PR ticket goes to `needs-human`)) and released as one unit: group build tickets that make sense to review and release together, and split where a reviewer or a release would want a seam. Prefer small PRs: where the work splits into parts that each work on their own, make each its own PR ticket. There is no size cap: never split so that a PR ships a half-working feature, even if that makes it large.
 
 Then set the edges for the two tiers:
 
