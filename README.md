@@ -34,7 +34,7 @@ flowchart LR
 
 **Feature folder.** State lives in `.scratch/<feature-slug>/` (gitignored): `spec.md`, then `prs/<NN>-<slug>/` per PR ticket with a `pr.md`, a `state.json` and `builds/*.md`. Each ticket has a `Status:` line; a ticket at `needs-human` is waiting for you. Layout and all ten statuses: [`issue-tracker-local.md`](skills/setup-agent-workflow/issue-tracker-local.md).
 
-**Config.** [`dev-loop/config.json`](dev-loop/config.json) sets the builder, reviewer and fixer provider and model, `maxRounds` (1 to 3) and the other loop limits.
+**Config.** [`dev-loop/config.json`](dev-loop/config.json) sets the builder, reviewer, specialist and fixer provider and model (`specialist` runs the Standards, Spec, Best practices and Production reviews), `maxRounds` (1 to 3) and the other loop limits.
 
 ## Quick start
 

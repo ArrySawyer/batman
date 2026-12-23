@@ -12,6 +12,7 @@ test('the shipped config is valid, caps at 3 rounds, has no parallelism cap, and
   assert.equal(config.maxParallel, null);
   assert.equal(config.builder.model, 'claude-sonnet-5-6');
   assert.equal(config.reviewer.model, 'claude-opus-5-6');
+  assert.equal(config.specialist.model, 'claude-sonnet-5-6');
   assert.equal(config.fixer.model, 'claude-sonnet-5-6');
   assert.equal(config.ciGraceMinutes, 10);
   assert.equal(config.ciRerun, false, 'off until the gateway offers a re-run (T-7109)');
@@ -29,6 +30,7 @@ test('defaults rounds, CI grace and fixer, and leaves parallelism uncapped', () 
   assert.deepEqual(validateConfig({ builder, reviewer }), {
     builder,
     reviewer,
+    specialist: reviewer,
     fixer: builder,
     maxRounds: 3,
     maxParallel: null,
@@ -112,4 +114,11 @@ test('sweepMinutes defaults to 15 and is a whole number of minutes from 1 to 60 
     assert.throws(() => validateConfig({ builder, reviewer, sweepMinutes }), /sweepMinutes/);
   }
   assert.equal(validateConfig({ builder, reviewer, sweepMinutes: null }).sweepMinutes, 15, 'null falls back to the default, like the other optional keys');
+});
+
+test('the specialist reviewers default to the reviewer, and may share the builder model', () => {
+  const base = { builder: { model: 'sonnet' }, reviewer: { model: 'opus' } };
+  assert.equal(validateConfig(base).specialist.model, 'opus');
+  assert.equal(validateConfig({ ...base, specialist: { model: 'sonnet' } }).specialist.model, 'sonnet');
+  assert.throws(() => validateConfig({ ...base, specialist: {} }), /config\.specialist\.model/);
 });
